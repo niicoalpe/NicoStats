@@ -97,6 +97,9 @@ export function calculateACWR(sessions = [], referenceDate = new Date()) {
   let chronicTotal28d = 0;
   let acuteSessions = 0;
   let chronicSessions = 0;
+  let minDiffDays = Infinity;
+  let maxDiffDays = -1;
+  const activeWeekBuckets = new Set();
 
   for (const session of sessions) {
     const sessionDate = normalizeDate(session.date || session.played_at || session.created_at);
@@ -109,13 +112,24 @@ export function calculateACWR(sessions = [], referenceDate = new Date()) {
     chronicTotal28d += load;
     chronicSessions += 1;
 
+    if (diffDays < minDiffDays) minDiffDays = diffDays;
+    if (diffDays > maxDiffDays) maxDiffDays = diffDays;
+    activeWeekBuckets.add(Math.floor(diffDays / 7));
+
     if (diffDays < 7) {
       acuteLoad += load;
       acuteSessions += 1;
     }
   }
 
-  const chronicLoadWeeklyAvg = chronicTotal28d / 4;
+  const historySpanDays =
+    chronicSessions > 0 ? Math.max(0, maxDiffDays - minDiffDays) : 0;
+  const activeWeeks = Math.max(1, Math.min(4, activeWeekBuckets.size));
+  const isCalibrating =
+    chronicTotal28d > 0 && (chronicSessions < 3 || historySpanDays < 14);
+
+  const chronicDivisor = isCalibrating ? activeWeeks : 4;
+  const chronicLoadWeeklyAvg = chronicTotal28d / chronicDivisor;
   const ratio =
     chronicLoadWeeklyAvg > 0
       ? Math.round((acuteLoad / chronicLoadWeeklyAvg) * 100) / 100
@@ -126,7 +140,12 @@ export function calculateACWR(sessions = [], referenceDate = new Date()) {
   let recommendation =
     'Sincroniza o registra sesiones en los últimos 28 días para calcular tu estado de forma y recibir recomendaciones de carga.';
 
-  if (chronicTotal28d > 0) {
+  if (isCalibrating) {
+    zone = 'calibrating';
+    zoneLabel = 'Calibrando carga (fase inicial)';
+    recommendation =
+      'Fase inicial de calibración: se necesitan al menos 2-3 semanas de sesiones (mínimo 3 sesiones repartidas en 14+ días) para medir tu fatiga real. Mientras tanto, la media crónica se ajusta a tus semanas activas para evitar alertas falsas de sobrecarga.';
+  } else if (chronicTotal28d > 0) {
     if (ratio < 0.8) {
       zone = 'undertraining';
       zoneLabel = 'Carga baja (< 0.8)';
@@ -157,6 +176,9 @@ export function calculateACWR(sessions = [], referenceDate = new Date()) {
     chronicTotal28d: Math.round(chronicTotal28d * 10) / 10,
     acuteSessions,
     chronicSessions,
+    activeWeeks: chronicSessions > 0 ? activeWeeks : 0,
+    historySpanDays,
+    isCalibrating,
     zone,
     zoneLabel,
     recommendation,
@@ -355,13 +377,53 @@ function scaleToRating(value, lowInput, highInput, lowScore = 48, highScore = 99
 }
 
 /**
- * Calcula las puntuaciones de la Carta FIFA (0-99) usando las medias de los últimos 30 días.
+ * Pesos de cálculo del OVR según la posición seleccionada en la carta FIFA.
+ */
+export const POSITION_OVR_WEIGHTS = {
+  CAD: { ritmo: 0.3, fisico: 0.3, pase: 0.25, posesion: 0.1, tiro: 0.05 },
+  CAI: { ritmo: 0.3, fisico: 0.3, pase: 0.25, posesion: 0.1, tiro: 0.05 },
+  LD: { ritmo: 0.28, fisico: 0.32, pase: 0.22, posesion: 0.12, tiro: 0.06 },
+  LI: { ritmo: 0.28, fisico: 0.32, pase: 0.22, posesion: 0.12, tiro: 0.06 },
+  DFC: { fisico: 0.4, ritmo: 0.25, pase: 0.2, posesion: 0.1, tiro: 0.05 },
+  MCD: { pase: 0.35, posesion: 0.25, fisico: 0.25, ritmo: 0.1, tiro: 0.05 },
+  MC: { pase: 0.35, posesion: 0.25, fisico: 0.25, ritmo: 0.1, tiro: 0.05 },
+  MCO: { pase: 0.35, posesion: 0.25, tiro: 0.2, ritmo: 0.15, fisico: 0.05 },
+  ED: { ritmo: 0.32, tiro: 0.25, pase: 0.23, posesion: 0.12, fisico: 0.08 },
+  EI: { ritmo: 0.32, tiro: 0.25, pase: 0.23, posesion: 0.12, fisico: 0.08 },
+  DC: { tiro: 0.38, ritmo: 0.27, fisico: 0.2, pase: 0.1, posesion: 0.05 },
+  POR: { fisico: 0.35, pase: 0.3, posesion: 0.2, ritmo: 0.1, tiro: 0.05 },
+};
+
+const DEFAULT_OVR_WEIGHTS = {
+  ritmo: 0.22,
+  fisico: 0.24,
+  tiro: 0.18,
+  pase: 0.2,
+  posesion: 0.16,
+};
+
+/**
+ * Calcula las puntuaciones de la Carta FIFA (0-99) usando las medias de los últimos 30 días
+ * y pondera el OVR en función de la posición elegida.
  * Usa las columnas reales de `sessions` (`max_speed_kmh`, `distance_km`, `high_intensity_km`,
  * `sprints`, `shots`, `passes`, `duration_minutes`) y aplica fallbacks limpios si
  * `max_shot_speed_kmh` o `time_with_ball_seconds` no están presentes aún.
  */
-export function calculateFifaPlayerRatings(sessions = [], referenceDate = new Date()) {
-  const ref = normalizeDate(referenceDate) || normalizeDate(new Date());
+export function calculateFifaPlayerRatings(
+  sessions = [],
+  positionOrDate = 'MC',
+  referenceDate = new Date()
+) {
+  let position = 'MC';
+  let refInput = referenceDate;
+
+  if (positionOrDate instanceof Date) {
+    refInput = positionOrDate;
+  } else if (typeof positionOrDate === 'string' && positionOrDate.trim()) {
+    position = positionOrDate.trim().toUpperCase();
+  }
+
+  const ref = normalizeDate(refInput) || normalizeDate(new Date());
 
   const recent30d = sessions.filter((s) => {
     const d = normalizeDate(s.date || s.played_at || s.created_at);
@@ -463,10 +525,15 @@ export function calculateFifaPlayerRatings(sessions = [], referenceDate = new Da
   // 5. Posesión (time_with_ball_seconds: 40s -> 50, 260s -> 99)
   const posesion = scaleToRating(avgPossessionSeconds, 40, 260, 50, 99);
 
+  const weights = POSITION_OVR_WEIGHTS[position] || DEFAULT_OVR_WEIGHTS;
   const nonZeroRatings = [ritmo, fisico, tiro, pase, posesion].filter((v) => v > 0);
   const overall = nonZeroRatings.length
     ? clampRating(
-        ritmo * 0.22 + fisico * 0.24 + tiro * 0.18 + pase * 0.2 + posesion * 0.16,
+        ritmo * weights.ritmo +
+          fisico * weights.fisico +
+          tiro * weights.tiro +
+          pase * weights.pase +
+          posesion * weights.posesion,
         40,
         99
       )
@@ -474,6 +541,8 @@ export function calculateFifaPlayerRatings(sessions = [], referenceDate = new Da
 
   return {
     overall,
+    position,
+    weights,
     ratings: {
       ritmo,
       fisico,

@@ -7,11 +7,32 @@ import {
   Info,
   Check,
   User,
+  Camera,
+  Shield,
+  RotateCcw,
 } from 'lucide-react';
 import { calculateFifaPlayerRatings } from '../utils/metrics';
 
 const PROFILE_STORAGE_KEY = 'nicostats_fifa_profile_v1';
-const POSITIONS = ['DC', 'EI', 'ED', 'MCO', 'MC', 'MCD', 'LD', 'LI', 'DFC', 'POR'];
+const PROFILE_PHOTO_STORAGE_KEY = 'nicostats_profile_photo';
+const TEAM_BADGE_STORAGE_KEY = 'nicostats_team_badge';
+
+const POSITION_OPTIONS = [
+  { value: 'DC', label: 'DC · Delantero Centro' },
+  { value: 'EI', label: 'EI · Extremo Izquierdo' },
+  { value: 'ED', label: 'ED · Extremo Derecho' },
+  { value: 'MCO', label: 'MCO · Mediapunta' },
+  { value: 'MC', label: 'MC · Mediocentro' },
+  { value: 'MCD', label: 'MCD · Pivote Defensivo' },
+  { value: 'CAD', label: 'CAD · Carrilero Derecho' },
+  { value: 'CAI', label: 'CAI · Carrilero Izquierdo' },
+  { value: 'LD', label: 'LD · Lateral Derecho' },
+  { value: 'LI', label: 'LI · Lateral Izquierdo' },
+  { value: 'DFC', label: 'DFC · Defensa Central' },
+  { value: 'POR', label: 'POR · Portero' },
+];
+
+const POSITIONS = POSITION_OPTIONS.map((p) => p.value);
 
 function loadSavedProfile() {
   try {
@@ -27,6 +48,63 @@ function loadSavedProfile() {
     // ignore storage errors
   }
   return { name: 'NICO', position: 'MC' };
+}
+
+function loadStoredImage(key) {
+  try {
+    return localStorage.getItem(key) || null;
+  } catch {
+    return null;
+  }
+}
+
+function compressImageToDataUrl(
+  file,
+  { maxSize = 320, mimeType = 'image/jpeg', quality = 0.85 } = {}
+) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type?.startsWith('image/')) {
+      reject(new Error('Selecciona un archivo de imagen válido.'));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo de imagen.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('No se pudo procesar la imagen seleccionada.'));
+      img.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(img.width || 1, img.height || 1));
+        const targetWidth = Math.max(1, Math.round(img.width * scale));
+        const targetHeight = Math.max(1, Math.round(img.height * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('El navegador no soporta compresión mediante canvas.'));
+          return;
+        }
+
+        ctx.clearRect(0, 0, targetWidth, targetHeight);
+        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+        try {
+          const dataUrl =
+            mimeType === 'image/png'
+              ? canvas.toDataURL('image/png')
+              : canvas.toDataURL(mimeType, quality);
+          resolve(dataUrl);
+        } catch {
+          reject(new Error('No se pudo convertir la imagen a Base64.'));
+        }
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 function getTierTheme(overall) {
@@ -76,12 +154,25 @@ function formatPossession(seconds) {
 
 export function PlayerCardFifa({ sessions = [] }) {
   const cardRef = useRef(null);
+  const profilePhotoInputRef = useRef(null);
+  const teamBadgeInputRef = useRef(null);
+
   const [profile, setProfile] = useState(loadSavedProfile);
+  const [profilePhoto, setProfilePhoto] = useState(() =>
+    loadStoredImage(PROFILE_PHOTO_STORAGE_KEY)
+  );
+  const [teamBadge, setTeamBadge] = useState(() =>
+    loadStoredImage(TEAM_BADGE_STORAGE_KEY)
+  );
+  const [mediaError, setMediaError] = useState(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadSuccess, setDownloadSuccess] = useState(false);
   const [downloadError, setDownloadError] = useState(null);
 
-  const fifa = useMemo(() => calculateFifaPlayerRatings(sessions), [sessions]);
+  const fifa = useMemo(
+    () => calculateFifaPlayerRatings(sessions, profile.position),
+    [sessions, profile.position]
+  );
   const theme = useMemo(() => getTierTheme(fifa.overall), [fifa.overall]);
 
   const updateProfile = (patch) => {
@@ -94,6 +185,69 @@ export function PlayerCardFifa({ sessions = [] }) {
       }
       return next;
     });
+  };
+
+  const handleProfilePhotoChange = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setMediaError(null);
+    try {
+      const dataUrl = await compressImageToDataUrl(file, {
+        maxSize: 320,
+        mimeType: 'image/jpeg',
+        quality: 0.85,
+      });
+      localStorage.setItem(PROFILE_PHOTO_STORAGE_KEY, dataUrl);
+      setProfilePhoto(dataUrl);
+      window.dispatchEvent(new Event('profile-photo-updated'));
+    } catch (err) {
+      setMediaError(
+        err?.message || 'No se pudo guardar la foto de perfil en el navegador.'
+      );
+    }
+  };
+
+  const handleRemoveProfilePhoto = () => {
+    setMediaError(null);
+    try {
+      localStorage.removeItem(PROFILE_PHOTO_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setProfilePhoto(null);
+    window.dispatchEvent(new Event('profile-photo-updated'));
+  };
+
+  const handleTeamBadgeChange = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setMediaError(null);
+    try {
+      const dataUrl = await compressImageToDataUrl(file, {
+        maxSize: 160,
+        mimeType: 'image/png',
+      });
+      localStorage.setItem(TEAM_BADGE_STORAGE_KEY, dataUrl);
+      setTeamBadge(dataUrl);
+    } catch (err) {
+      setMediaError(
+        err?.message || 'No se pudo guardar el escudo del equipo en el navegador.'
+      );
+    }
+  };
+
+  const handleRemoveTeamBadge = () => {
+    setMediaError(null);
+    try {
+      localStorage.removeItem(TEAM_BADGE_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setTeamBadge(null);
   };
 
   const handleDownloadPng = async () => {
@@ -191,7 +345,7 @@ export function PlayerCardFifa({ sessions = [] }) {
           type="button"
           onClick={handleDownloadPng}
           disabled={downloading}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#10B981] px-4 py-2.5 text-xs font-semibold text-[#062118] shadow-sm transition hover:bg-[#34D399] disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#10B981] px-4 py-2.5 text-xs font-semibold text-[#062118] shadow-sm transition hover:bg-[#34D399] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
         >
           {downloading ? (
             <>
@@ -212,9 +366,9 @@ export function PlayerCardFifa({ sessions = [] }) {
         </button>
       </div>
 
-      {downloadError && (
+      {(downloadError || mediaError) && (
         <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-300">
-          {downloadError}
+          {downloadError || mediaError}
         </div>
       )}
 
@@ -271,7 +425,7 @@ export function PlayerCardFifa({ sessions = [] }) {
                   <span className="text-slate-400">FOOTBAR 30D</span>
                 </div>
 
-                {/* Bloque superior: OVR + Posición + Silueta */}
+                {/* Bloque superior: OVR + Posición + Escudo + Foto/Silueta */}
                 <div className="relative mt-2 flex items-center justify-between">
                   <div className="flex flex-col items-center">
                     <span
@@ -290,44 +444,62 @@ export function PlayerCardFifa({ sessions = [] }) {
                       className="my-2 h-[1px] w-9"
                       style={{ backgroundColor: theme.divider }}
                     />
-                    <span className="rounded-md border border-slate-700/80 bg-slate-900/80 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-emerald-400">
-                      NICOSTATS
-                    </span>
+                    {teamBadge ? (
+                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-black/25 p-1">
+                        <img
+                          src={teamBadge}
+                          alt="Escudo del equipo"
+                          className="h-full w-full object-contain"
+                        />
+                      </div>
+                    ) : (
+                      <span className="rounded-md border border-slate-700/80 bg-slate-900/80 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-emerald-400">
+                        NICOSTATS
+                      </span>
+                    )}
                   </div>
 
-                  {/* Emblema / silueta del jugador */}
-                  <div className="relative flex h-28 w-28 items-center justify-center rounded-full border border-white/10 bg-black/30">
-                    <svg
-                      viewBox="0 0 100 100"
-                      className="h-22 w-22"
-                      fill="none"
-                      xmlns="http://www.w3.org/2000/svg"
-                    >
-                      <circle
-                        cx="50"
-                        cy="32"
-                        r="16"
-                        fill={theme.accentText}
-                        fillOpacity="0.9"
+                  {/* Foto de perfil centrada o silueta del jugador */}
+                  <div className="relative flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-black/30">
+                    {profilePhoto ? (
+                      <img
+                        src={profilePhoto}
+                        alt={profile.name || 'Foto de perfil'}
+                        className="h-full w-full object-cover object-center"
                       />
-                      <path
-                        d="M22 86C22 68.3269 34.536 54 50 54C65.464 54 78 68.3269 78 86"
-                        fill={theme.accentText}
-                        fillOpacity="0.85"
-                      />
-                      <circle
-                        cx="76"
-                        cy="74"
-                        r="10"
-                        fill="#0B0F19"
-                        stroke={theme.subText}
-                        strokeWidth="2.5"
-                      />
-                      <path
-                        d="M76 68L80 72L78 78H74L72 72L76 68Z"
-                        fill={theme.subText}
-                      />
-                    </svg>
+                    ) : (
+                      <svg
+                        viewBox="0 0 100 100"
+                        className="h-22 w-22"
+                        fill="none"
+                        xmlns="http://www.w3.org/2000/svg"
+                      >
+                        <circle
+                          cx="50"
+                          cy="32"
+                          r="16"
+                          fill={theme.accentText}
+                          fillOpacity="0.9"
+                        />
+                        <path
+                          d="M22 86C22 68.3269 34.536 54 50 54C65.464 54 78 68.3269 78 86"
+                          fill={theme.accentText}
+                          fillOpacity="0.85"
+                        />
+                        <circle
+                          cx="76"
+                          cy="74"
+                          r="10"
+                          fill="#0B0F19"
+                          stroke={theme.subText}
+                          strokeWidth="2.5"
+                        />
+                        <path
+                          d="M76 68L80 72L78 78H74L72 72L76 68Z"
+                          fill={theme.subText}
+                        />
+                      </svg>
+                    )}
                   </div>
                 </div>
 
@@ -402,37 +574,98 @@ export function PlayerCardFifa({ sessions = [] }) {
 
         {/* Controles + desglose de medias de 30 días */}
         <div className="space-y-4 lg:col-span-7">
-          {/* Personalización rápida del nombre y posición */}
-          <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-800 bg-[#0B0F19]/70 p-3.5 sm:grid-cols-3">
-            <div className="sm:col-span-2">
-              <label className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-                <User className="h-3.5 w-3.5 text-slate-500" />
-                Nombre en la carta
-              </label>
-              <input
-                type="text"
-                maxLength={18}
-                value={profile.name}
-                onChange={(e) => updateProfile({ name: e.target.value })}
-                placeholder="NICO"
-                className="w-full rounded-lg border border-slate-700/80 bg-[#131A2A] px-3 py-1.5 text-sm font-semibold text-white uppercase placeholder-slate-500 focus:border-[#10B981] focus:outline-none"
-              />
+          {/* Personalización rápida del nombre, posición, foto y escudo */}
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0B0F19]/70 p-3.5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                  <User className="h-3.5 w-3.5 text-slate-500" />
+                  Nombre en la carta
+                </label>
+                <input
+                  type="text"
+                  maxLength={18}
+                  value={profile.name}
+                  onChange={(e) => updateProfile({ name: e.target.value })}
+                  placeholder="NICO"
+                  className="w-full rounded-lg border border-slate-700/80 bg-[#131A2A] px-3 py-1.5 text-sm font-semibold text-white uppercase placeholder-slate-500 focus:border-[#10B981] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                  Posición (ajusta el OVR)
+                </label>
+                <select
+                  value={profile.position}
+                  onChange={(e) => updateProfile({ position: e.target.value })}
+                  className="w-full rounded-lg border border-slate-700/80 bg-[#131A2A] px-3 py-1.5 text-sm font-semibold text-white focus:border-[#10B981] focus:outline-none"
+                >
+                  {POSITION_OPTIONS.map((pos) => (
+                    <option key={pos.value} value={pos.value}>
+                      {pos.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-400">
-                Posición
-              </label>
-              <select
-                value={profile.position}
-                onChange={(e) => updateProfile({ position: e.target.value })}
-                className="w-full rounded-lg border border-slate-700/80 bg-[#131A2A] px-3 py-1.5 text-sm font-semibold text-white focus:border-[#10B981] focus:outline-none"
-              >
-                {POSITIONS.map((pos) => (
-                  <option key={pos} value={pos}>
-                    {pos}
-                  </option>
-                ))}
-              </select>
+
+            {/* Botones de carga de Foto de Perfil y Escudo */}
+            <div className="grid grid-cols-1 gap-2.5 border-t border-slate-800/80 pt-3 sm:grid-cols-2">
+              <div className="flex items-center gap-2">
+                <input
+                  ref={profilePhotoInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleProfilePhotoChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => profilePhotoInputRef.current?.click()}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#131A2A] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-[#10B981]/60 hover:text-white cursor-pointer"
+                >
+                  <Camera className="h-3.5 w-3.5 text-[#10B981]" />
+                  <span>{profilePhoto ? 'Cambiar foto' : 'Subir foto de perfil'}</span>
+                </button>
+                {profilePhoto && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveProfilePhoto}
+                    title="Restaurar silueta original"
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-700/80 bg-[#131A2A] p-1.5 text-slate-400 transition hover:border-rose-500/50 hover:text-rose-400 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  ref={teamBadgeInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleTeamBadgeChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => teamBadgeInputRef.current?.click()}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#131A2A] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-[#F59E0B]/60 hover:text-white cursor-pointer"
+                >
+                  <Shield className="h-3.5 w-3.5 text-[#F59E0B]" />
+                  <span>{teamBadge ? 'Cambiar escudo' : 'Subir escudo'}</span>
+                </button>
+                {teamBadge && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveTeamBadge}
+                    title="Quitar escudo del equipo"
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-700/80 bg-[#131A2A] p-1.5 text-slate-400 transition hover:border-rose-500/50 hover:text-rose-400 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 

@@ -9,6 +9,7 @@ import {
   Crosshair,
   Flame,
   Gauge,
+  Info,
   Minus,
   RefreshCw,
   Route,
@@ -90,6 +91,14 @@ const ACWR_ZONE_STYLES = {
     pinRing: 'ring-rose-400/40',
     box: 'border-rose-500/25 bg-rose-500/10 text-rose-200',
     icon: ShieldAlert,
+  },
+  calibrating: {
+    badge: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+    text: 'text-indigo-300',
+    pinBg: 'bg-indigo-400',
+    pinRing: 'ring-indigo-400/40',
+    box: 'border-indigo-500/25 bg-indigo-500/10 text-indigo-200',
+    icon: Info,
   },
   no_data: {
     badge: 'bg-slate-800 text-slate-300 border-slate-700',
@@ -483,7 +492,11 @@ export function Dashboard({
               </span>
             </div>
             <div className="rounded-xl border border-slate-800 bg-[#0B0F19]/80 px-3 py-1.5 text-xs">
-              <span className="text-slate-400">Crónica (28d/sem): </span>
+              <span className="text-slate-400">
+                {acwr.isCalibrating
+                  ? `Base (${acwr.activeWeeks} ${acwr.activeWeeks === 1 ? 'sem.' : 'sems.'}): `
+                  : 'Crónica (28d/sem): '}
+              </span>
               <span className="font-semibold text-white">
                 {acwr.chronicLoadWeeklyAvg} pts
               </span>
@@ -504,7 +517,7 @@ export function Dashboard({
               {acwr.zone === 'no_data' ? '—' : acwr.ratio.toFixed(2)}
             </span>
             <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              ratio 7d / 28d
+              {acwr.isCalibrating ? 'referencia inicial' : 'ratio 7d / 28d'}
             </span>
           </div>
 

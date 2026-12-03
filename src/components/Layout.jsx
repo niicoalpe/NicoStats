@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -9,6 +9,8 @@ import {
   Database,
 } from 'lucide-react';
 
+const PROFILE_PHOTO_STORAGE_KEY = 'nicostats_profile_photo';
+
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/sesiones', label: 'Sesiones', icon: CalendarDays },
@@ -16,15 +18,79 @@ const NAV_ITEMS = [
   { to: '/ajustes', label: 'Ajustes', icon: Settings },
 ];
 
+function getStoredProfilePhoto() {
+  try {
+    return localStorage.getItem(PROFILE_PHOTO_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function BrandAvatar({ sizeClass, roundedClass, iconClass }) {
+  const [customPhoto, setCustomPhoto] = useState(getStoredProfilePhoto);
+  const [customFailed, setCustomFailed] = useState(false);
+  const [defaultFailed, setDefaultFailed] = useState(false);
+
+  useEffect(() => {
+    const syncPhoto = () => {
+      setCustomPhoto(getStoredProfilePhoto());
+      setCustomFailed(false);
+      setDefaultFailed(false);
+    };
+
+    const handleStorage = (event) => {
+      if (!event.key || event.key === PROFILE_PHOTO_STORAGE_KEY) {
+        syncPhoto();
+      }
+    };
+
+    window.addEventListener('profile-photo-updated', syncPhoto);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('profile-photo-updated', syncPhoto);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
+  const showCustom = Boolean(customPhoto) && !customFailed;
+  const showDefault = !showCustom && !defaultFailed;
+
+  return (
+    <div
+      className={`flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden ${roundedClass} bg-[#10B981]/15 border border-[#10B981]/30 text-[#10B981]`}
+    >
+      {showCustom ? (
+        <img
+          src={customPhoto}
+          alt="Foto de perfil"
+          onError={() => setCustomFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : showDefault ? (
+        <img
+          src="/avatar.png"
+          alt="Foto de perfil"
+          onError={() => setDefaultFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <Activity className={iconClass} />
+      )}
+    </div>
+  );
+}
+
 export function Layout({ children, dataSource }) {
   return (
     <div className="min-h-screen bg-[#0B0F19] text-slate-100 md:flex">
       {/* Sidebar en escritorio */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-slate-800/80 bg-[#131A2A]/95">
         <div className="flex items-center gap-3 px-6 py-5 border-b border-slate-800/80">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#10B981]/15 border border-[#10B981]/30 text-[#10B981]">
-            <Activity className="h-5 w-5" />
-          </div>
+          <BrandAvatar
+            sizeClass="h-10 w-10"
+            roundedClass="rounded-xl"
+            iconClass="h-5 w-5"
+          />
           <div>
             <h1 className="text-sm font-bold tracking-tight text-white">
               Footbar
@@ -75,9 +141,11 @@ export function Layout({ children, dataSource }) {
       {/* Cabecera móvil */}
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-800/80 bg-[#0B0F19]/90 px-4 py-3 backdrop-blur-md md:hidden">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#10B981]/15 border border-[#10B981]/30 text-[#10B981]">
-            <Activity className="h-4 w-4" />
-          </div>
+          <BrandAvatar
+            sizeClass="h-8 w-8"
+            roundedClass="rounded-lg"
+            iconClass="h-4 w-4"
+          />
           <div>
             <span className="text-sm font-bold text-white">Footbar Analytics</span>
           </div>
