@@ -32,7 +32,14 @@ export default function App() {
         <Routes>
           <Route
             path="/"
-            element={<Dashboard sessions={sessions} loading={loading} />}
+            element={
+              <Dashboard
+                sessions={sessions}
+                loading={loading}
+                dataMode={dataMode}
+                onRefreshSessions={refreshSessions}
+              />
+            }
           />
           <Route
             path="/sesiones"

@@ -9,6 +9,9 @@ export const FOOTBAR_TOKEN_URL =
 export const FOOTBAR_SESSIONS_URL =
   Deno.env.get('FOOTBAR_SESSIONS_URL') ?? 'https://api.footbar.com/v2/session/list/';
 
+export const FOOTBAR_SESSION_DETAIL_URL =
+  Deno.env.get('FOOTBAR_SESSION_DETAIL_URL') ?? 'https://api.footbar.com/v2/session/detail/';
+
 export interface FootbarTokenResponse {
   access_token: string;
   refresh_token: string;
@@ -32,21 +35,42 @@ export interface FootbarSessionItem {
   id: number | string;
   start_date?: string;
   stop_date?: string;
-  duration?: number; // Segundos
-  playing_time?: number; // Segundos
+  duration?: number; // Segundos (SI)
+  playing_time?: number; // Segundos (SI)
   title?: string | null;
   description?: string | null;
   match_type?: string | null;
+  match_type_count?: number | null;
   position?: string | null;
-  distance?: number; // Metros (o km según versión)
-  high_speed_distance?: number;
-  sprint_distance?: number;
-  hsr_plus?: number;
+  deprecated_stats?: boolean;
+  distance?: number; // Metros (SI)
+  walk_speed_distance?: number; // Metros (SI)
+  low_speed_distance?: number; // Metros (SI)
+  med_speed_distance?: number; // Metros (SI)
+  high_speed_distance?: number; // Metros (SI)
+  sprint_distance?: number; // Metros (SI)
+  hsr_plus?: number; // Metros (SI, high_speed_distance + sprint_distance)
   sprint_count?: number;
-  sprint_speed?: number; // m/s o km/h
-  max_speed?: number;
+  sprint_duration?: number; // Segundos (SI)
+  sprint_speed?: number; // m/s (SI)
+  avg_speed?: number; // m/s (SI)
+  max_speed?: number; // m/s (fallback)
   pass_count?: number;
   shot_count?: number;
+  shot_speed?: number; // m/s (SI)
+  avg_shot_speed?: number; // m/s (SI)
+  balls_played?: number;
+  time_with_ball?: number; // Segundos (SI)
+  time_running?: number; // Segundos (SI)
+  activity?: number;
+  acceleration_count?: number;
+  deceleration_count?: number;
+  footbar_load?: number;
+  rpe?: number | null;
+  goals_scored?: number | null;
+  assists_delivered?: number | null;
+  own_score?: number | null;
+  opponent_score?: number | null;
   [key: string]: unknown;
 }
 
@@ -55,6 +79,25 @@ export interface FootbarSessionsPage {
   next?: string | null;
   previous?: string | null;
   results?: FootbarSessionItem[];
+}
+
+export type FootbarSessionDetailResponse = FootbarSessionsPage | FootbarSessionItem;
+
+/**
+ * Extrae el objeto de sesión real de la respuesta de `/v2/session/detail/`,
+ * que Footbar envuelve en `{ count, next, previous, results: [session] }`.
+ */
+export function unwrapFootbarSessionDetail(
+  payload: FootbarSessionDetailResponse | null | undefined,
+): FootbarSessionItem | null {
+  if (!payload || typeof payload !== 'object') return null;
+  if ('results' in payload && Array.isArray(payload.results)) {
+    return payload.results[0] ?? null;
+  }
+  if ('id' in payload && payload.id !== undefined && payload.id !== null) {
+    return payload as FootbarSessionItem;
+  }
+  return null;
 }
 
 /**
@@ -89,34 +132,30 @@ function round(value: number, decimals = 1): number {
 }
 
 /**
- * Normaliza distancias a kilómetros.
- * Footbar v2 suele devolver distancias en metros (ej. 6400 -> 6.4 km).
+ * Convierte distancias de Footbar v2 (SI: metros) a kilómetros.
  */
-function normalizeDistanceToKm(rawValue: unknown): number {
-  const val = Math.max(0, toFiniteNumber(rawValue, 0));
+function metersToKm(rawMeters: unknown): number {
+  const val = Math.max(0, toFiniteNumber(rawMeters, 0));
   if (val === 0) return 0;
-  // Si supera 50, asumimos que viene en metros (ningún partido supera 50 km)
-  return val > 50 ? round(val / 1000, 2) : round(val, 2);
+  return round(val / 1000, 2);
 }
 
 /**
- * Normaliza velocidad máxima a km/h.
- * Si Footbar la entrega en m/s (ej. 8.3 m/s), la convierte a km/h (* 3.6).
+ * Convierte velocidades de Footbar v2 (SI: m/s) a km/h.
  */
-function normalizeSpeedToKmh(rawValue: unknown): number {
-  const val = Math.max(0, toFiniteNumber(rawValue, 0));
+function metersPerSecToKmh(rawMps: unknown): number {
+  const val = Math.max(0, toFiniteNumber(rawMps, 0));
   if (val === 0) return 0;
-  return val < 15 ? round(val * 3.6, 1) : round(val, 1);
+  return round(val * 3.6, 1);
 }
 
 /**
- * Normaliza duración a minutos.
- * Footbar devuelve `duration` / `playing_time` en segundos (ej. 3600 -> 60 min).
+ * Convierte duraciones de Footbar v2 (SI: segundos) a minutos.
  */
-function normalizeDurationToMinutes(rawSeconds: unknown): number {
+function secondsToMinutes(rawSeconds: unknown): number {
   const val = Math.max(0, toFiniteNumber(rawSeconds, 0));
   if (val === 0) return 0;
-  return val > 240 ? Math.round(val / 60) : Math.round(val);
+  return Math.round(val / 60);
 }
 
 /**
@@ -166,22 +205,36 @@ export function mapFootbarSession(
   const isTraining =
     matchType.includes('train') ||
     matchType.includes('entren') ||
+    matchType === 'running' ||
     rawTitle.toLowerCase().includes('entrenamiento');
   const type: 'Partido' | 'Entrenamiento' = isTraining ? 'Entrenamiento' : 'Partido';
 
-  const duration_minutes = normalizeDurationToMinutes(
-    raw.playing_time && raw.playing_time > 0 ? raw.playing_time : raw.duration,
-  );
-  const distance_km = normalizeDistanceToKm(raw.distance);
+  // Duración en segundos (SI): priorizamos playing_time, luego duration, y por último diferencia entre fechas
+  let rawDurationSeconds =
+    toFiniteNumber(raw.playing_time) > 0
+      ? toFiniteNumber(raw.playing_time)
+      : toFiniteNumber(raw.duration);
 
-  const rawHighIntensity =
+  if (rawDurationSeconds <= 0 && raw.start_date && raw.stop_date) {
+    const startMs = new Date(raw.start_date).getTime();
+    const stopMs = new Date(raw.stop_date).getTime();
+    if (!Number.isNaN(startMs) && !Number.isNaN(stopMs) && stopMs > startMs) {
+      rawDurationSeconds = (stopMs - startMs) / 1000;
+    }
+  }
+
+  const duration_minutes = secondsToMinutes(rawDurationSeconds);
+  const distance_km = metersToKm(raw.distance);
+
+  // Distancia a alta intensidad en metros (SI): hsr_plus (o high_speed_distance + sprint_distance)
+  const rawHighIntensityMeters =
     raw.hsr_plus != null
       ? toFiniteNumber(raw.hsr_plus)
       : toFiniteNumber(raw.high_speed_distance) + toFiniteNumber(raw.sprint_distance);
-  const high_intensity_km = normalizeDistanceToKm(rawHighIntensity);
+  const high_intensity_km = metersToKm(rawHighIntensityMeters);
 
   const sprints = Math.max(0, Math.round(toFiniteNumber(raw.sprint_count)));
-  const max_speed_kmh = normalizeSpeedToKmh(raw.sprint_speed ?? raw.max_speed);
+  const max_speed_kmh = metersPerSecToKmh(raw.sprint_speed ?? raw.max_speed);
   const passes = Math.max(0, Math.round(toFiniteNumber(raw.pass_count)));
   const shots = Math.max(0, Math.round(toFiniteNumber(raw.shot_count)));
 

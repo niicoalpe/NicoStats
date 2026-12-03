@@ -63,7 +63,7 @@ export function useSessions() {
           setSessions(normalized);
           setSource('supabase');
           setLoading(false);
-          return;
+          return normalized;
         } catch (err) {
           setError(
             err.message ||

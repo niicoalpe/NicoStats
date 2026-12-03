@@ -1,8 +1,11 @@
 import { handleCorsPreflight, jsonResponse } from '../_shared/cors.ts';
 import {
+  FOOTBAR_SESSION_DETAIL_URL,
   FOOTBAR_SESSIONS_URL,
   FOOTBAR_TOKEN_URL,
   mapFootbarSession,
+  unwrapFootbarSessionDetail,
+  type FootbarSessionDetailResponse,
   type FootbarSessionItem,
   type FootbarSessionsPage,
   type FootbarTokenResponse,
@@ -13,6 +16,9 @@ import { createSupabaseAdmin } from '../_shared/supabaseAdmin.ts';
 // Margen de seguridad de 5 minutos antes de la expiración real del access_token
 const EXPIRY_BUFFER_MS = 5 * 60 * 1000;
 const MAX_PAGES = 20;
+const DETAIL_CONCURRENCY = 4;
+const DETAIL_MAX_RETRIES = 3;
+const DETAIL_BATCH_DELAY_MS = 100;
 
 class FootbarAuthError extends Error {
   status: number;
@@ -172,6 +178,106 @@ async function fetchAllFootbarSessions(
   return allSessions;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Obtiene el detalle completo de una sesión desde `/v2/session/detail/?id=<id>`
+ * con reintentos ante rate-limit (429) o procesamiento temporal (503).
+ */
+async function fetchFootbarSessionDetail(
+  accessToken: string,
+  sessionId: number | string,
+): Promise<FootbarSessionItem | null> {
+  const detailUrl = new URL(FOOTBAR_SESSION_DETAIL_URL);
+  detailUrl.searchParams.set('id', String(sessionId));
+
+  for (let attempt = 1; attempt <= DETAIL_MAX_RETRIES; attempt++) {
+    const res = await fetch(detailUrl.toString(), {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+      },
+    });
+
+    if (res.status === 401) {
+      throw new FootbarAuthError(
+        'Access token rechazado por Footbar al consultar detalle de sesión (401 Unauthorized).',
+        401,
+        true,
+      );
+    }
+
+    if ((res.status === 429 || res.status === 503) && attempt < DETAIL_MAX_RETRIES) {
+      const retryAfterHeader = res.headers.get('Retry-After');
+      const retryAfterSec = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+      const waitMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+        ? Math.min(retryAfterSec * 1000, 5000)
+        : Math.min(500 * 2 ** (attempt - 1), 4000);
+      console.warn(
+        `[footbar-sync] HTTP ${res.status} en detalle de sesión ${sessionId} (intento ${attempt}/${DETAIL_MAX_RETRIES}). Esperando ${waitMs}ms...`,
+      );
+      await sleep(waitMs);
+      continue;
+    }
+
+    if (!res.ok) {
+      const errorBody = await res.text();
+      console.warn(
+        `[footbar-sync] No se pudo obtener detalle de sesión ${sessionId} (HTTP ${res.status}): ${errorBody.slice(0, 200)}`,
+      );
+      return null;
+    }
+
+    const payload = (await res.json()) as FootbarSessionDetailResponse;
+    return unwrapFootbarSessionDetail(payload);
+  }
+
+  return null;
+}
+
+/**
+ * Enriquece las sesiones del listado con los datos de `/v2/session/detail/`
+ * usando lotes con concurrencia limitada para respetar los rate limits de Footbar.
+ */
+async function enrichSessionsWithDetails(
+  accessToken: string,
+  listSessions: FootbarSessionItem[],
+): Promise<FootbarSessionItem[]> {
+  const enriched: FootbarSessionItem[] = [];
+
+  for (let i = 0; i < listSessions.length; i += DETAIL_CONCURRENCY) {
+    const batch = listSessions.slice(i, i + DETAIL_CONCURRENCY);
+    const batchResults = await Promise.all(
+      batch.map(async (listItem) => {
+        const detail = await fetchFootbarSessionDetail(accessToken, listItem.id);
+        if (!detail) {
+          return listItem;
+        }
+        return {
+          ...listItem,
+          ...detail,
+          id: detail.id ?? listItem.id,
+          title: detail.title ?? listItem.title,
+          start_date: detail.start_date ?? listItem.start_date,
+          stop_date: detail.stop_date ?? listItem.stop_date,
+          match_type: detail.match_type ?? listItem.match_type,
+        } as FootbarSessionItem;
+      }),
+    );
+
+    enriched.push(...batchResults);
+
+    if (i + DETAIL_CONCURRENCY < listSessions.length) {
+      await sleep(DETAIL_BATCH_DELAY_MS);
+    }
+  }
+
+  return enriched;
+}
+
 Deno.serve(async (req: Request): Promise<Response> => {
   const preflight = handleCorsPreflight(req);
   if (preflight) return preflight;
@@ -254,9 +360,23 @@ Deno.serve(async (req: Request): Promise<Response> => {
       });
     }
 
+    // 3b. Obtener el detalle completo de cada sesión (/v2/session/detail/?id=...)
+    let detailedSessions: FootbarSessionItem[];
+    try {
+      detailedSessions = await enrichSessionsWithDetails(activeToken.access_token, validSessions);
+    } catch (err) {
+      if (err instanceof FootbarAuthError && !tokenRefreshed) {
+        activeToken = await refreshAndPersistToken(supabase, activeToken.refresh_token);
+        tokenRefreshed = true;
+        detailedSessions = await enrichSessionsWithDetails(activeToken.access_token, validSessions);
+      } else {
+        throw err;
+      }
+    }
+
     // 4. Leer RPE ya guardado para sesiones existentes (así mantenemos preciso el workload_score
     //    sin tocar nunca los campos manuales: opponent, goals, assists, rpe, notes)
-    const footbarIds = validSessions.map((s) => String(s.id));
+    const footbarIds = detailedSessions.map((s) => String(s.id));
     const { data: existingRows, error: existingError } = await supabase
       .from('sessions')
       .select('footbar_session_id, rpe')
@@ -277,7 +397,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     // 5. Mapear sesiones calculando workload_score y omitiendo campos manuales
-    const upsertRows = validSessions.map((session) =>
+    const upsertRows = detailedSessions.map((session) =>
       mapFootbarSession(session, rpeByFootbarId.get(String(session.id))),
     );
 
@@ -300,11 +420,19 @@ Deno.serve(async (req: Request): Promise<Response> => {
       );
     }
 
+    const importedCount = footbarIds.filter((id) => !rpeByFootbarId.has(id)).length;
+    const updatedCount = upsertRows.length - importedCount;
+
     return jsonResponse({
       ok: true,
       synced: upsertRows.length,
+      imported: importedCount,
+      updated: updatedCount,
       token_refreshed: tokenRefreshed,
-      message: `${upsertRows.length} sesiones sincronizadas correctamente desde Footbar.`,
+      message:
+        importedCount > 0
+          ? `${importedCount} sesiones nuevas importadas (${upsertRows.length} sincronizadas en total).`
+          : `${upsertRows.length} sesiones sincronizadas correctamente desde Footbar (sin sesiones nuevas).`,
     });
   } catch (err) {
     if (err instanceof FootbarAuthError) {
