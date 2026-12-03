@@ -135,6 +135,55 @@ export function useSessions() {
     [source]
   );
 
+  const updateSession = useCallback(
+    async (sessionId, updates) => {
+      const existing = sessions.find((s) => s.id === sessionId);
+      const merged = { ...(existing || {}), ...updates };
+      const payload = {
+        ...updates,
+        workload_score: calculateWorkloadScore(merged),
+      };
+
+      if (isSupabaseConfigured && supabase && source === 'supabase') {
+        const { data, error: updateError } = await supabase
+          .from('sessions')
+          .update(payload)
+          .eq('id', sessionId)
+          .select()
+          .single();
+
+        if (updateError) throw updateError;
+
+        const normalized = {
+          ...data,
+          workload_score:
+            data.workload_score != null
+              ? Number(data.workload_score)
+              : calculateWorkloadScore(data),
+        };
+
+        setSessions((prev) =>
+          prev.map((item) => (item.id === sessionId ? normalized : item))
+        );
+        return normalized;
+      }
+
+      let updatedItem = null;
+      setSessions((prev) => {
+        const nextList = prev.map((item) => {
+          if (item.id !== sessionId) return item;
+          updatedItem = { ...item, ...payload };
+          return updatedItem;
+        });
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(nextList));
+        return nextList;
+      });
+
+      return updatedItem;
+    },
+    [sessions, source]
+  );
+
   const resetDemoData = useCallback(() => {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(MOCK_SESSIONS));
     if (source === 'local') {
@@ -150,6 +199,7 @@ export function useSessions() {
     dataMode: mode,
     setDataMode,
     addSession,
+    updateSession,
     refreshSessions: fetchSessions,
     resetDemoData,
   };

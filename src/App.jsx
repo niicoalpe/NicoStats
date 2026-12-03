@@ -17,6 +17,7 @@ export default function App() {
     dataMode,
     setDataMode,
     addSession,
+    updateSession,
     refreshSessions,
     resetDemoData,
   } = useSessions();
@@ -43,7 +44,13 @@ export default function App() {
           />
           <Route
             path="/sesiones"
-            element={<Sessions sessions={sessions} onAddSession={addSession} />}
+            element={
+              <Sessions
+                sessions={sessions}
+                onAddSession={addSession}
+                onUpdateSession={updateSession}
+              />
+            }
           />
           <Route
             path="/progreso"
