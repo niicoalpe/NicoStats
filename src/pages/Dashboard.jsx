@@ -41,6 +41,7 @@ import {
   saveFootbarStatus,
 } from '../lib/footbar';
 import { useGoals, normalizeGoal } from '../hooks/useGoals';
+import { MetricsModeToggle } from '../components/MetricsModeToggle';
 import {
   calculateACWR,
   calculateHistoricalRecords,
@@ -468,36 +469,10 @@ export function Dashboard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {typeof onChangeMetricsMode === 'function' && (
-            <div
-              className="inline-flex items-center rounded-xl border border-slate-800 bg-[#131A2A] p-1 text-xs"
-              role="group"
-              aria-label="Modo de métricas"
-            >
-              <button
-                type="button"
-                onClick={() => onChangeMetricsMode('real')}
-                className={`rounded-lg px-2.5 py-1.5 font-semibold transition cursor-pointer ${
-                  metricsMode === 'real'
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
-                }`}
-              >
-                Solo juego real
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeMetricsMode('sensor')}
-                className={`rounded-lg px-2.5 py-1.5 font-semibold transition cursor-pointer ${
-                  metricsMode === 'sensor'
-                    ? 'bg-slate-700/80 text-white border border-slate-600'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
-                }`}
-              >
-                Sensor completo
-              </button>
-            </div>
-          )}
+          <MetricsModeToggle
+            metricsMode={metricsMode}
+            onChangeMetricsMode={onChangeMetricsMode}
+          />
 
           <button
             type="button"
@@ -646,6 +621,116 @@ export function Dashboard({
                     </p>
                   )}
                 </div>
+
+                {/* Fila compacta de juego real + comparativa 1.ª vs 2.ª Parte */}
+                {(ai.real_metrics ||
+                  (ai.halves_comparison?.first_half &&
+                    ai.halves_comparison?.second_half)) && (
+                  <div className="space-y-2.5">
+                    {ai.real_metrics && (
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="rounded-xl border border-emerald-500/25 bg-[#0B0F19]/80 px-3 py-2">
+                          <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                            Tiempo real
+                          </p>
+                          <p className="mt-0.5 text-sm font-bold text-emerald-300">
+                            {ai.real_metrics.duration_minutes} min
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-emerald-500/25 bg-[#0B0F19]/80 px-3 py-2">
+                          <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                            Distancia real
+                          </p>
+                          <p className="mt-0.5 text-sm font-bold text-white">
+                            {Number(ai.real_metrics.distance_km).toFixed(2)} km
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-emerald-500/25 bg-[#0B0F19]/80 px-3 py-2">
+                          <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                            Ritmo real
+                          </p>
+                          <p className="mt-0.5 text-sm font-bold text-white">
+                            {Number(ai.real_metrics.intensity_m_min).toFixed(1)} m/min
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {ai.halves_comparison?.first_half &&
+                      ai.halves_comparison?.second_half && (() => {
+                        const hc = ai.halves_comparison;
+                        const first = hc.first_half;
+                        const second = hc.second_half;
+                        const pct = Number(
+                          hc.diff?.intensity_pct ??
+                            (Number(first.intensity_m_min) > 0
+                              ? ((Number(second.intensity_m_min) -
+                                  Number(first.intensity_m_min)) /
+                                  Number(first.intensity_m_min)) *
+                                100
+                              : 0)
+                        );
+                        const pctSign = pct > 0 ? '+' : '';
+                        const pctPositive = pct >= 0;
+
+                        return (
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                            <div className="rounded-xl border border-slate-800 bg-[#0B0F19]/75 px-3.5 py-2.5">
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-emerald-300">
+                                  1.ª Parte
+                                </span>
+                                <span className="text-[11px] text-slate-400">
+                                  {first.duration_minutes} min
+                                </span>
+                              </div>
+                              <p className="mt-1 text-xs text-slate-200">
+                                <span className="font-semibold text-white">
+                                  {Number(first.distance_km).toFixed(2)} km
+                                </span>{' '}
+                                · {first.sprints} sprints ·{' '}
+                                <span className="font-semibold text-emerald-300">
+                                  {Number(first.intensity_m_min).toFixed(1)} m/min
+                                </span>
+                              </p>
+                            </div>
+
+                            <div className="rounded-xl border border-slate-800 bg-[#0B0F19]/75 px-3.5 py-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-xs font-semibold text-emerald-300">
+                                    2.ª Parte
+                                  </span>
+                                  <span
+                                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                      pctPositive
+                                        ? 'bg-emerald-500/15 text-emerald-300'
+                                        : 'bg-amber-500/15 text-amber-300'
+                                    }`}
+                                  >
+                                    {pctSign}
+                                    {pct.toFixed(1)}% ritmo
+                                  </span>
+                                </div>
+                                <span className="text-[11px] text-slate-400">
+                                  {second.duration_minutes} min
+                                </span>
+                              </div>
+                              <p className="mt-1 text-xs text-slate-200">
+                                <span className="font-semibold text-white">
+                                  {Number(second.distance_km).toFixed(2)} km
+                                </span>{' '}
+                                · {second.sprints} sprints ·{' '}
+                                <span className="font-semibold text-emerald-300">
+                                  {Number(second.intensity_m_min).toFixed(1)} m/min
+                                </span>
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                  </div>
+                )}
 
                 {/* Badges de fases detectadas */}
                 {Array.isArray(ai.detected_phases) && ai.detected_phases.length > 0 && (

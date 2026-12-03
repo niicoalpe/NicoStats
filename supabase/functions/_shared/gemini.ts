@@ -4,12 +4,46 @@
  */
 
 const GEMINI_API_URL =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+  'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
+
+export interface PhaseStats {
+  duration_minutes: number;
+  distance_km: number;
+  sprints: number;
+  balls_played: number;
+  intensity_m_min: number;
+  high_intensity_km: number | null;
+}
 
 export interface DetectedPhase {
   phase: string;
+  is_playing_time: boolean;
   time_range: string;
+  block_indices: string[];
   summary: string;
+  stats?: PhaseStats;
+}
+
+export interface HalfSummary {
+  duration_minutes: number;
+  distance_km: number;
+  intensity_m_min: number;
+  sprints: number;
+  balls_played: number;
+}
+
+export interface HalvesComparisonDiff {
+  distance_km: number;
+  intensity_m_min: number;
+  sprints: number;
+  balls_played: number;
+  intensity_pct: number;
+}
+
+export interface HalvesComparison {
+  first_half: HalfSummary;
+  second_half: HalfSummary;
+  diff: HalvesComparisonDiff;
 }
 
 export interface RealMetrics {
@@ -32,6 +66,7 @@ export interface SessionAiAnalysis {
   tactical_tip: string;
   recovery_tip: string;
   real_metrics?: RealMetrics;
+  halves_comparison?: HalvesComparison;
   analyzed_at: string;
 }
 
@@ -120,6 +155,99 @@ function lookupSeriesValue(seriesMap: Map<string, number>, key: string): number 
   return null;
 }
 
+interface SeriesMaps {
+  distanceMap: Map<string, number>;
+  sprintsMap: Map<string, number>;
+  ballsMap: Map<string, number>;
+}
+
+function extractSeriesMaps(session: SessionForAi): SeriesMaps | null {
+  const rawJson = session.raw_json;
+  if (!rawJson || typeof rawJson !== 'object') return null;
+  const distanceMap = normalizeSeriesMap(rawJson.distance_5min);
+  if (distanceMap.size === 0) return null;
+
+  return {
+    distanceMap,
+    sprintsMap: normalizeSeriesMap(rawJson.sprints_count_5min),
+    ballsMap: normalizeSeriesMap(rawJson.balls_played_5min),
+  };
+}
+
+function computeBlockGroupMetrics(
+  session: SessionForAi,
+  blockIndices: string[],
+  maps: SeriesMaps,
+): {
+  matchedBlocks: number;
+  totalDistanceMeters: number;
+  duration_minutes: number;
+  distance_km: number;
+  sprints: number;
+  balls_played: number;
+  intensity_m_min: number;
+} | null {
+  if (!Array.isArray(blockIndices) || blockIndices.length === 0) return null;
+
+  const uniqueKeys = Array.from(
+    new Set(blockIndices.map((k) => String(k).trim()).filter(Boolean)),
+  );
+
+  let matchedBlocks = 0;
+  let totalDistanceMeters = 0;
+  let totalSprints = 0;
+  let totalBallsPlayed = 0;
+
+  for (const key of uniqueKeys) {
+    const dist = lookupSeriesValue(maps.distanceMap, key);
+    if (dist === null) continue;
+
+    matchedBlocks += 1;
+    totalDistanceMeters += Math.max(0, dist);
+
+    const sp = lookupSeriesValue(maps.sprintsMap, key);
+    if (sp !== null) {
+      totalSprints += Math.max(0, sp);
+    }
+
+    const bp = lookupSeriesValue(maps.ballsMap, key);
+    if (bp !== null) {
+      totalBallsPlayed += Math.max(0, bp);
+    }
+  }
+
+  if (matchedBlocks === 0) return null;
+
+  const duration_minutes = matchedBlocks * 5;
+  const distance_km = round(totalDistanceMeters / 1000, 2);
+
+  const sessionTotalDistanceKm = Math.max(0, toFiniteNumber(session.distance_km));
+  const sessionTotalSprints = Math.max(0, toFiniteNumber(session.sprints));
+
+  const hasSprintsSeries = maps.sprintsMap.size > 0;
+  const sprints = hasSprintsSeries
+    ? Math.round(totalSprints)
+    : sessionTotalDistanceKm > 0
+      ? Math.round(
+          sessionTotalSprints * Math.min(1, distance_km / sessionTotalDistanceKm),
+        )
+      : Math.round(sessionTotalSprints);
+
+  const balls_played = Math.round(totalBallsPlayed);
+  const intensity_m_min =
+    duration_minutes > 0 ? round(totalDistanceMeters / duration_minutes, 1) : 0;
+
+  return {
+    matchedBlocks,
+    totalDistanceMeters,
+    duration_minutes,
+    distance_km,
+    sprints,
+    balls_played,
+    intensity_m_min,
+  };
+}
+
 /**
  * Calcula de forma determinista `real_metrics` filtrando los bloques de 5 minutos
  * identificados por Gemini en `active_block_indices`.
@@ -129,86 +257,44 @@ export function computeDeterministicRealMetrics(
   session: SessionForAi,
   activeBlockIndices: string[],
 ): RealMetrics | undefined {
-  const rawJson = session.raw_json;
-  if (!rawJson || typeof rawJson !== 'object') return undefined;
-  if (!Array.isArray(activeBlockIndices) || activeBlockIndices.length === 0) {
-    return undefined;
-  }
+  const maps = extractSeriesMaps(session);
+  if (!maps) return undefined;
 
-  const distanceMap = normalizeSeriesMap(rawJson.distance_5min);
-  if (distanceMap.size === 0) return undefined;
-
-  const sprintsMap = normalizeSeriesMap(rawJson.sprints_count_5min);
-  const ballsMap = normalizeSeriesMap(rawJson.balls_played_5min);
-
-  // Deduplicar índices activos manteniendo el orden
-  const uniqueKeys = Array.from(
-    new Set(activeBlockIndices.map((k) => String(k).trim()).filter(Boolean)),
-  );
-
-  let matchedBlocks = 0;
-  let totalDistanceMeters = 0;
-  let totalSprints = 0;
-  let totalBallsPlayed = 0;
-
-  for (const key of uniqueKeys) {
-    const dist = lookupSeriesValue(distanceMap, key);
-    if (dist === null) continue;
-
-    matchedBlocks += 1;
-    totalDistanceMeters += Math.max(0, dist);
-
-    const sp = lookupSeriesValue(sprintsMap, key);
-    if (sp !== null) {
-      totalSprints += Math.max(0, sp);
-    }
-
-    const bp = lookupSeriesValue(ballsMap, key);
-    if (bp !== null) {
-      totalBallsPlayed += Math.max(0, bp);
-    }
-  }
-
-  if (matchedBlocks === 0) return undefined;
-
-  const duration_minutes = matchedBlocks * 5;
-  const distance_km = round(totalDistanceMeters / 1000, 2);
+  const grouped = computeBlockGroupMetrics(session, activeBlockIndices, maps);
+  if (!grouped) return undefined;
 
   const sessionTotalDistanceKm = Math.max(0, toFiniteNumber(session.distance_km));
   const sessionTotalSprints = Math.max(0, toFiniteNumber(session.sprints));
   const sessionHighIntensityKm = Math.max(0, toFiniteNumber(session.high_intensity_km));
 
-  // Si no existía sprints_count_5min, estimamos sprints reales de forma proporcional a la distancia activa
-  const hasSprintsSeries = sprintsMap.size > 0;
-  const sprints = hasSprintsSeries
-    ? Math.round(totalSprints)
-    : sessionTotalDistanceKm > 0
-      ? Math.round(
-          sessionTotalSprints * Math.min(1, distance_km / sessionTotalDistanceKm),
-        )
-      : Math.round(sessionTotalSprints);
-
-  // Alta intensidad proporcional a los sprints activos (o distancia activa si no hay sprints)
+  const hasSprintsSeries = maps.sprintsMap.size > 0;
   const hiRatio =
     hasSprintsSeries && sessionTotalSprints > 0
-      ? Math.min(1, sprints / sessionTotalSprints)
+      ? Math.min(1, grouped.sprints / sessionTotalSprints)
       : sessionTotalDistanceKm > 0
-        ? Math.min(1, distance_km / sessionTotalDistanceKm)
+        ? Math.min(1, grouped.distance_km / sessionTotalDistanceKm)
         : 0;
   const high_intensity_km = round(sessionHighIntensityKm * hiRatio, 2);
 
-  const balls_played = Math.round(totalBallsPlayed);
-  const intensity_m_min =
-    duration_minutes > 0 ? round(totalDistanceMeters / duration_minutes, 1) : 0;
-
   return {
-    duration_minutes,
-    distance_km,
+    duration_minutes: grouped.duration_minutes,
+    distance_km: grouped.distance_km,
     high_intensity_km,
-    sprints,
-    balls_played,
-    intensity_m_min,
+    sprints: grouped.sprints,
+    balls_played: grouped.balls_played,
+    intensity_m_min: grouped.intensity_m_min,
   };
+}
+
+function inferIsPlayingTime(phaseName: string): boolean {
+  const lower = phaseName.toLowerCase();
+  if (/calentamiento|descanso|entretiempo|pausa|final|vuelta\s+a\s+la\s+calma/.test(lower)) {
+    return false;
+  }
+  if (/1\.?ª?\s*parte|2\.?ª?\s*parte|primera|segunda|partido|juego|bloque\s+activo/.test(lower)) {
+    return true;
+  }
+  return false;
 }
 
 function sanitizeStringArray(value: unknown, maxItems = 5): string[] {
@@ -219,7 +305,11 @@ function sanitizeStringArray(value: unknown, maxItems = 5): string[] {
     .slice(0, maxItems);
 }
 
-function sanitizeDetectedPhases(value: unknown): DetectedPhase[] {
+function sanitizeDetectedPhases(
+  value: unknown,
+  session: SessionForAi,
+  maps: SeriesMaps | null,
+): DetectedPhase[] {
   if (!Array.isArray(value)) return [];
   const phases: DetectedPhase[] = [];
   for (const item of value) {
@@ -228,15 +318,108 @@ function sanitizeDetectedPhases(value: unknown): DetectedPhase[] {
     const phase = typeof rec.phase === 'string' ? rec.phase.trim() : '';
     const time_range = typeof rec.time_range === 'string' ? rec.time_range.trim() : '';
     const summary = typeof rec.summary === 'string' ? rec.summary.trim() : '';
+    const block_indices = Array.isArray(rec.block_indices)
+      ? Array.from(
+          new Set(
+            rec.block_indices
+              .map((idx) => String(idx).trim())
+              .filter(Boolean),
+          ),
+        )
+      : [];
+    const is_playing_time =
+      typeof rec.is_playing_time === 'boolean'
+        ? rec.is_playing_time
+        : inferIsPlayingTime(phase);
+
     if (phase || summary) {
+      const grouped =
+        maps && block_indices.length > 0
+          ? computeBlockGroupMetrics(session, block_indices, maps)
+          : null;
+
+      const stats: PhaseStats | undefined = grouped
+        ? {
+            duration_minutes: grouped.duration_minutes,
+            distance_km: grouped.distance_km,
+            sprints: grouped.sprints,
+            balls_played: grouped.balls_played,
+            intensity_m_min: grouped.intensity_m_min,
+            high_intensity_km: null,
+          }
+        : undefined;
+
       phases.push({
         phase: phase || 'Tramo',
+        is_playing_time,
         time_range: time_range || '—',
+        block_indices,
         summary: summary || '',
+        ...(stats ? { stats } : {}),
       });
     }
   }
   return phases.slice(0, 8);
+}
+
+function computeHalvesComparison(
+  phases: DetectedPhase[],
+): HalvesComparison | undefined {
+  const firstPhase = phases.find((p) =>
+    /1\.?ª?\s*parte|primera\s*parte|1er\s*tiempo/i.test(p.phase),
+  );
+  const secondPhase = phases.find((p) =>
+    /2\.?ª?\s*parte|segunda\s*parte|2\.?º?\s*tiempo/i.test(p.phase),
+  );
+
+  if (!firstPhase?.stats || !secondPhase?.stats) return undefined;
+  if (
+    firstPhase.stats.duration_minutes <= 0 ||
+    secondPhase.stats.duration_minutes <= 0
+  ) {
+    return undefined;
+  }
+
+  const first_half: HalfSummary = {
+    duration_minutes: firstPhase.stats.duration_minutes,
+    distance_km: firstPhase.stats.distance_km,
+    intensity_m_min: firstPhase.stats.intensity_m_min,
+    sprints: firstPhase.stats.sprints,
+    balls_played: firstPhase.stats.balls_played,
+  };
+
+  const second_half: HalfSummary = {
+    duration_minutes: secondPhase.stats.duration_minutes,
+    distance_km: secondPhase.stats.distance_km,
+    intensity_m_min: secondPhase.stats.intensity_m_min,
+    sprints: secondPhase.stats.sprints,
+    balls_played: secondPhase.stats.balls_played,
+  };
+
+  const diff: HalvesComparisonDiff = {
+    distance_km: round(second_half.distance_km - first_half.distance_km, 2),
+    intensity_m_min: round(
+      second_half.intensity_m_min - first_half.intensity_m_min,
+      1,
+    ),
+    sprints: second_half.sprints - first_half.sprints,
+    balls_played: second_half.balls_played - first_half.balls_played,
+    intensity_pct:
+      first_half.intensity_m_min > 0
+        ? round(
+            ((second_half.intensity_m_min - first_half.intensity_m_min) /
+              first_half.intensity_m_min) *
+              100,
+            1,
+          )
+        : 0,
+  };
+
+  return {
+    first_half,
+    second_half,
+    diff,
+  };
 }
 
 function buildCompactSessionContext(s: SessionForAi) {
@@ -294,7 +477,13 @@ export async function generateSessionAiAnalysis(
     'Si notes menciona cualquier molestia, dolor, pinchazo, sobrecarga o lesión, destácalo obligatoriamente en warnings y adapta recovery_tip.',
     'Si existen series por bloques de 5 minutos en raw_json (distance_5min, sprints_count_5min, balls_played_5min):',
     '- Analiza los bloques cronológicamente para separar Calentamiento, 1.ª Parte, Descanso (bloques con ~0 m o caída brusca), 2.ª Parte y Final/vuelta a la calma.',
-    '- Devuelve en active_block_indices ÚNICAMENTE las claves exactas (timestamps exactos tal cual aparecen en distance_5min) correspondientes al tiempo REAL de juego/entrenamiento efectivo (excluyendo calentamiento previo, descanso/parón largo y tiempo muerto final).',
+    '- En cada elemento de detected_phases incluye obligatoriamente:',
+    '  * "phase": "Calentamiento | 1.ª Parte | Descanso | 2.ª Parte | Final"',
+    '  * "is_playing_time": true únicamente para 1.ª Parte, 2.ª Parte o bloques reales de juego/entrenamiento activo; false para Calentamiento, Descanso o Final.',
+    '  * "time_range": tramo horario aproximado (ej. "09:36 - 10:16")',
+    '  * "block_indices": array con los timestamps EXACTOS de raw_json.distance_5min que pertenecen a esa fase (sin inventar ni modificar claves).',
+    '  * "summary": lectura breve de ese tramo',
+    '- Devuelve también en active_block_indices las claves exactas (timestamps de distance_5min) correspondientes al tiempo REAL de juego/entrenamiento efectivo (coincidiendo con la suma de block_indices de las fases con is_playing_time=true).',
     '- Si no existe distance_5min en raw_json, devuelve active_block_indices como array vacío [] y detected_phases como [].',
     'Devuelve ESTRICTAMENTE un objeto JSON válido con estas claves exactas:',
     '{',
@@ -302,7 +491,7 @@ export async function generateSessionAiAnalysis(
     '  "real_match_summary": "Lectura breve separando calentamiento/descanso del tiempo real de juego",',
     '  "active_block_indices": ["2026-12-02T09:36:51.483000Z"],',
     '  "detected_phases": [',
-    '    { "phase": "Calentamiento | 1.ª Parte | Descanso | 2.ª Parte | Final", "time_range": "09:11 - 09:31", "summary": "Breve lectura de ese tramo" }',
+    '    { "phase": "Calentamiento | 1.ª Parte | Descanso | 2.ª Parte | Final", "is_playing_time": false, "time_range": "09:11 - 09:31", "block_indices": ["2026-12-02T09:11:51.483000Z"], "summary": "Breve lectura de ese tramo" }',
     '  ],',
     '  "positives": ["Punto fuerte concreto con dato"],',
     '  "warnings": ["Aviso de fatiga, RPE, superficie o gestión de esfuerzo"],',
@@ -402,13 +591,36 @@ export async function generateSessionAiAnalysis(
       return null;
     }
 
-    const active_block_indices = Array.isArray(parsed.active_block_indices)
+    const rawActiveBlockIndices = Array.isArray(parsed.active_block_indices)
       ? parsed.active_block_indices
           .map((item) => String(item).trim())
           .filter(Boolean)
       : [];
 
-    const real_metrics = computeDeterministicRealMetrics(session, active_block_indices);
+    const seriesMaps = extractSeriesMaps(session);
+    const detected_phases = sanitizeDetectedPhases(
+      parsed.detected_phases,
+      session,
+      seriesMaps,
+    );
+
+    const playingPhases = detected_phases.filter((p) => p.is_playing_time);
+    const phasePlayingIndices = playingPhases.flatMap((p) => p.block_indices);
+    const allPlayingPhasesHaveBlocks =
+      playingPhases.length > 0 &&
+      playingPhases.every((p) => p.block_indices.length > 0);
+
+    const active_block_indices = allPlayingPhasesHaveBlocks
+      ? Array.from(new Set(phasePlayingIndices))
+      : rawActiveBlockIndices.length > 0
+        ? Array.from(new Set([...phasePlayingIndices, ...rawActiveBlockIndices]))
+        : Array.from(new Set(phasePlayingIndices));
+
+    const real_metrics = computeDeterministicRealMetrics(
+      session,
+      active_block_indices,
+    );
+    const halves_comparison = computeHalvesComparison(detected_phases);
 
     const analysis: SessionAiAnalysis = {
       headline:
@@ -420,7 +632,7 @@ export async function generateSessionAiAnalysis(
           ? parsed.real_match_summary.trim()
           : '',
       active_block_indices,
-      detected_phases: sanitizeDetectedPhases(parsed.detected_phases),
+      detected_phases,
       positives: sanitizeStringArray(parsed.positives, 5),
       warnings: sanitizeStringArray(parsed.warnings, 5),
       negatives: sanitizeStringArray(parsed.negatives, 5),
@@ -429,6 +641,7 @@ export async function generateSessionAiAnalysis(
       recovery_tip:
         typeof parsed.recovery_tip === 'string' ? parsed.recovery_tip.trim() : '',
       ...(real_metrics ? { real_metrics } : {}),
+      ...(halves_comparison ? { halves_comparison } : {}),
       analyzed_at: new Date().toISOString(),
     };
 

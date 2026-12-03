@@ -563,37 +563,262 @@ export function SessionDetailModal({
                   )}
                 </div>
 
-                {/* Fases detectadas */}
-                {Array.isArray(aiAnalysis.detected_phases) &&
-                  aiAnalysis.detected_phases.length > 0 && (
-                    <div className="space-y-1.5">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                        Fases detectadas
+                {/* Desglose por Fases y Partes */}
+                {((Array.isArray(aiAnalysis.detected_phases) &&
+                  aiAnalysis.detected_phases.length > 0) ||
+                  realMetrics ||
+                  aiAnalysis.halves_comparison) && (
+                  <div className="space-y-3 rounded-xl border border-slate-800/90 bg-[#131A2A]/60 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                        Desglose por Fases y Partes
                       </p>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        {aiAnalysis.detected_phases.map((ph, idx) => (
-                          <div
-                            key={`modal-phase-${idx}`}
-                            className="rounded-xl border border-slate-800 bg-[#131A2A]/70 px-3 py-2 text-xs"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-emerald-300">
-                                {ph.phase}
-                              </span>
-                              <span className="text-[11px] text-slate-400">
-                                {ph.time_range}
+                      {realMetrics && (
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-semibold text-emerald-300">
+                            Real: {realMetrics.duration_minutes} min ·{' '}
+                            {Number(realMetrics.distance_km).toFixed(2)} km ·{' '}
+                            {Number(realMetrics.intensity_m_min).toFixed(1)} m/min
+                          </span>
+                          <span className="rounded-lg border border-slate-700/80 bg-[#0B0F19]/80 px-2 py-0.5 text-slate-400">
+                            Sensor: {Math.round(Number(session.duration_minutes ?? 0))} min ·{' '}
+                            {Number(session.distance_km ?? 0).toFixed(2)} km ·{' '}
+                            {Number(sensorIntensityMPerMin).toFixed(1)} m/min
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Tabla por fase */}
+                    {Array.isArray(aiAnalysis.detected_phases) &&
+                      aiAnalysis.detected_phases.length > 0 && (
+                        <div className="overflow-x-auto rounded-xl border border-slate-800/80 bg-[#0B0F19]/70">
+                          <table className="w-full min-w-[540px] text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                                <th className="px-3 py-2">Fase</th>
+                                <th className="px-2.5 py-2">Horario</th>
+                                <th className="px-2.5 py-2">Tiempo</th>
+                                <th className="px-2.5 py-2">Distancia</th>
+                                <th className="px-2.5 py-2">Ritmo</th>
+                                <th className="px-2.5 py-2">Sprints</th>
+                                <th className="px-3 py-2">Balones</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-800/60">
+                              {aiAnalysis.detected_phases.map((ph, idx) => {
+                                const isPlaying =
+                                  typeof ph.is_playing_time === 'boolean'
+                                    ? ph.is_playing_time
+                                    : /1\.?ª?\s*parte|2\.?ª?\s*parte|primer|segund|partido|juego/i.test(
+                                        ph.phase || ''
+                                      ) &&
+                                      !/calentamiento|descanso|final|vuelta/i.test(
+                                        ph.phase || ''
+                                      );
+                                const st = ph.stats || null;
+
+                                return (
+                                  <tr
+                                    key={`modal-phase-${idx}`}
+                                    className={
+                                      isPlaying
+                                        ? 'bg-emerald-500/[0.08] text-slate-100'
+                                        : 'text-slate-400 opacity-75'
+                                    }
+                                  >
+                                    <td className="px-3 py-2 align-top">
+                                      <div className="flex items-center gap-1.5">
+                                        <span
+                                          className={`font-semibold ${
+                                            isPlaying
+                                              ? 'text-emerald-300'
+                                              : 'text-slate-300'
+                                          }`}
+                                        >
+                                          {ph.phase}
+                                        </span>
+                                      </div>
+                                      {ph.summary && (
+                                        <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
+                                          {ph.summary}
+                                        </p>
+                                      )}
+                                    </td>
+                                    <td className="px-2.5 py-2 align-top whitespace-nowrap text-slate-400">
+                                      {ph.time_range || '—'}
+                                    </td>
+                                    <td className="px-2.5 py-2 align-top whitespace-nowrap font-medium">
+                                      {st?.duration_minutes != null
+                                        ? `${st.duration_minutes} min`
+                                        : '—'}
+                                    </td>
+                                    <td className="px-2.5 py-2 align-top whitespace-nowrap font-medium">
+                                      {st?.distance_km != null
+                                        ? `${Number(st.distance_km).toFixed(2)} km`
+                                        : '—'}
+                                    </td>
+                                    <td className="px-2.5 py-2 align-top whitespace-nowrap font-medium">
+                                      {st?.intensity_m_min != null
+                                        ? `${Number(st.intensity_m_min).toFixed(1)} m/min`
+                                        : '—'}
+                                    </td>
+                                    <td className="px-2.5 py-2 align-top whitespace-nowrap">
+                                      {st?.sprints != null ? st.sprints : '—'}
+                                    </td>
+                                    <td className="px-3 py-2 align-top whitespace-nowrap">
+                                      {st?.balls_played != null
+                                        ? st.balls_played
+                                        : '—'}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                    {/* Comparativa lado a lado: 1.ª Parte vs 2.ª Parte */}
+                    {aiAnalysis.halves_comparison?.first_half &&
+                      aiAnalysis.halves_comparison?.second_half && (() => {
+                        const hc = aiAnalysis.halves_comparison;
+                        const first = hc.first_half;
+                        const second = hc.second_half;
+                        const diff = hc.diff || {
+                          distance_km: Number(second.distance_km) - Number(first.distance_km),
+                          intensity_m_min:
+                            Number(second.intensity_m_min) - Number(first.intensity_m_min),
+                          sprints: Number(second.sprints) - Number(first.sprints),
+                          balls_played:
+                            Number(second.balls_played) - Number(first.balls_played),
+                          intensity_pct:
+                            Number(first.intensity_m_min) > 0
+                              ? ((Number(second.intensity_m_min) -
+                                  Number(first.intensity_m_min)) /
+                                  Number(first.intensity_m_min)) *
+                                100
+                              : 0,
+                        };
+
+                        const diffBadgeClass = (val) =>
+                          Number(val) >= 0
+                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                            : 'border-amber-500/30 bg-amber-500/10 text-amber-300';
+
+                        const formatSigned = (val, decimals = 0, suffix = '') => {
+                          const n = Number(val) || 0;
+                          const sign = n > 0 ? '+' : '';
+                          return `${sign}${n.toFixed(decimals)}${suffix}`;
+                        };
+
+                        return (
+                          <div className="space-y-2 pt-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                                1.ª Parte vs 2.ª Parte
+                              </p>
+                              <span
+                                className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${diffBadgeClass(
+                                  diff.intensity_pct
+                                )}`}
+                              >
+                                Ritmo 2.ª vs 1.ª:{' '}
+                                {formatSigned(diff.intensity_pct, 1, '%')}
                               </span>
                             </div>
-                            {ph.summary && (
-                              <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                                {ph.summary}
-                              </p>
-                            )}
+
+                            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                              {[
+                                { label: '1.ª Parte', data: first },
+                                { label: '2.ª Parte', data: second },
+                              ].map((half) => (
+                                <div
+                                  key={half.label}
+                                  className="rounded-xl border border-emerald-500/25 bg-[#0B0F19]/80 p-3"
+                                >
+                                  <div className="mb-2 flex items-center justify-between">
+                                    <span className="text-xs font-semibold text-emerald-300">
+                                      {half.label}
+                                    </span>
+                                    <span className="text-[11px] text-slate-400">
+                                      {half.data.duration_minutes} min
+                                    </span>
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-2 text-xs">
+                                    <div>
+                                      <p className="text-[10px] text-slate-400">
+                                        Distancia
+                                      </p>
+                                      <p className="font-semibold text-white">
+                                        {Number(half.data.distance_km).toFixed(2)} km
+                                      </p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[10px] text-slate-400">
+                                        Ritmo
+                                      </p>
+                                      <p className="font-semibold text-white">
+                                        {Number(half.data.intensity_m_min).toFixed(1)}{' '}
+                                        m/min
+                                      </p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[10px] text-slate-400">
+                                        Sprints
+                                      </p>
+                                      <p className="font-semibold text-white">
+                                        {half.data.sprints}
+                                      </p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[10px] text-slate-400">
+                                        Balones
+                                      </p>
+                                      <p className="font-semibold text-white">
+                                        {half.data.balls_played}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+
+                            <div className="flex flex-wrap gap-2 text-[11px]">
+                              <span
+                                className={`rounded-lg border px-2 py-1 font-medium ${diffBadgeClass(
+                                  diff.distance_km
+                                )}`}
+                              >
+                                Distancia: {formatSigned(diff.distance_km, 2, ' km')}
+                              </span>
+                              <span
+                                className={`rounded-lg border px-2 py-1 font-medium ${diffBadgeClass(
+                                  diff.intensity_m_min
+                                )}`}
+                              >
+                                Ritmo: {formatSigned(diff.intensity_m_min, 1, ' m/min')}
+                              </span>
+                              <span
+                                className={`rounded-lg border px-2 py-1 font-medium ${diffBadgeClass(
+                                  diff.sprints
+                                )}`}
+                              >
+                                Sprints: {formatSigned(diff.sprints, 0)}
+                              </span>
+                              <span
+                                className={`rounded-lg border px-2 py-1 font-medium ${diffBadgeClass(
+                                  diff.balls_played
+                                )}`}
+                              >
+                                Balones: {formatSigned(diff.balls_played, 0)}
+                              </span>
+                            </div>
                           </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                        );
+                      })()}
+                  </div>
+                )}
 
                 {/* Positivos, Avisos, Negativos */}
                 <div className="space-y-2">

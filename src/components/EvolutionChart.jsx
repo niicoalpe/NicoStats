@@ -34,7 +34,14 @@ function CustomTooltip({ active, payload, metric }) {
           {row.type}
         </span>
       </div>
-      <p className="mb-2 text-[11px] text-slate-400">{row.date}</p>
+      <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+        <span>{row.date}</span>
+        {row.usingRealMetrics && (
+          <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+            Juego real
+          </span>
+        )}
+      </div>
       <div className="space-y-1">
         <div className="flex items-center justify-between gap-4">
           <span className="flex items-center gap-1.5 text-slate-300">
@@ -65,7 +72,7 @@ function CustomTooltip({ active, payload, metric }) {
   );
 }
 
-export function EvolutionChart({ sessions = [] }) {
+export function EvolutionChart({ sessions = [], metricsMode = 'real' }) {
   const [selectedMetricKey, setSelectedMetricKey] = useState('distance_km');
   const [rangeLimit, setRangeLimit] = useState(12);
 
@@ -92,10 +99,12 @@ export function EvolutionChart({ sessions = [] }) {
     }
     const last = visibleSeries[visibleSeries.length - 1];
     const peak = visibleSeries.reduce((max, item) => Math.max(max, item.value), 0);
+    const realCount = visibleSeries.filter((item) => item.usingRealMetrics).length;
     return {
       latest: last.value,
       latestAvg: last.movingAvg,
       peak,
+      realCount,
     };
   }, [visibleSeries]);
 
@@ -107,9 +116,20 @@ export function EvolutionChart({ sessions = [] }) {
             <BarChart3 className="h-5 w-5" />
           </div>
           <div>
-            <h3 className="text-base font-semibold text-white">
-              Evolución Temporal por Sesión
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-semibold text-white">
+                Evolución Temporal por Sesión
+              </h3>
+              {metricsMode === 'real' ? (
+                <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  Sin calentamiento · {summary.realCount}/{visibleSeries.length} filtradas
+                </span>
+              ) : (
+                <span className="inline-flex items-center rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+                  Toda la sesión
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-400">
               Barras por sesión y línea de media móvil de las últimas 4 sesiones.
             </p>

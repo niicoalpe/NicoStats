@@ -54,6 +54,7 @@ export default function App() {
               <Sessions
                 sessions={sessions}
                 metricsMode={metricsMode}
+                onChangeMetricsMode={setMetricsMode}
                 onAddSession={addSession}
                 onUpdateSession={updateSession}
                 onAnalyzeSession={analyzeSession}
@@ -67,6 +68,7 @@ export default function App() {
                 sessions={sessions}
                 dataMode={dataMode}
                 metricsMode={metricsMode}
+                onChangeMetricsMode={setMetricsMode}
               />
             }
           />

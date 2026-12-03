@@ -17,6 +17,7 @@ import {
   getEffectiveSession,
 } from '../utils/metrics';
 import { SessionDetailModal } from '../components/SessionDetailModal';
+import { MetricsModeToggle } from '../components/MetricsModeToggle';
 
 const INITIAL_FORM = {
   date: new Date().toISOString().slice(0, 10),
@@ -137,6 +138,7 @@ function getDisplayOpponent(session) {
 export function Sessions({
   sessions = [],
   metricsMode = 'real',
+  onChangeMetricsMode,
   onAddSession,
   onUpdateSession,
   onAnalyzeSession,
@@ -218,14 +220,20 @@ export function Sessions({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowForm((prev) => !prev)}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#10B981] px-4 py-2.5 text-sm font-semibold text-[#0B0F19] transition hover:bg-[#10B981]/90 cursor-pointer"
-        >
-          {showForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-          <span>{showForm ? 'Cancelar' : 'Nueva Sesión'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <MetricsModeToggle
+            metricsMode={metricsMode}
+            onChangeMetricsMode={onChangeMetricsMode}
+          />
+          <button
+            type="button"
+            onClick={() => setShowForm((prev) => !prev)}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#10B981] px-4 py-2.5 text-sm font-semibold text-[#0B0F19] transition hover:bg-[#10B981]/90 cursor-pointer"
+          >
+            {showForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+            <span>{showForm ? 'Cancelar' : 'Nueva Sesión'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Formulario de nueva sesión */}
@@ -492,7 +500,7 @@ export function Sessions({
                     )}
                     {hasRealMetrics && (
                       <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                        Juego real
+                        Sin calentamiento
                       </span>
                     )}
                   </div>

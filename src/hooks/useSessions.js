@@ -11,9 +11,8 @@ const METRICS_MODE_STORAGE_KEY = 'nicostats_metrics_mode_v1';
 function getInitialMetricsMode() {
   try {
     const saved = localStorage.getItem(METRICS_MODE_STORAGE_KEY);
-    if (saved === 'real' || saved === 'sensor') {
-      return saved;
-    }
+    if (saved === 'real') return 'real';
+    if (saved === 'total' || saved === 'sensor') return 'total';
   } catch {
     // ignore storage errors
   }
@@ -42,7 +41,10 @@ export function useSessions() {
   const [metricsMode, setMetricsModeState] = useState(getInitialMetricsMode);
 
   const setMetricsMode = useCallback((nextMetricsMode) => {
-    const resolved = nextMetricsMode === 'sensor' ? 'sensor' : 'real';
+    const resolved =
+      nextMetricsMode === 'total' || nextMetricsMode === 'sensor'
+        ? 'total'
+        : 'real';
     try {
       localStorage.setItem(METRICS_MODE_STORAGE_KEY, resolved);
     } catch {
