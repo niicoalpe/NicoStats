@@ -12,7 +12,10 @@ import {
   ChevronRight,
   Swords,
 } from 'lucide-react';
-import { calculateWorkloadScore, getSessionWorkload } from '../utils/metrics';
+import {
+  calculateWorkloadScore,
+  getEffectiveSession,
+} from '../utils/metrics';
 import { SessionDetailModal } from '../components/SessionDetailModal';
 
 const INITIAL_FORM = {
@@ -131,7 +134,13 @@ function getDisplayOpponent(session) {
   return raw;
 }
 
-export function Sessions({ sessions = [], onAddSession, onUpdateSession }) {
+export function Sessions({
+  sessions = [],
+  metricsMode = 'real',
+  onAddSession,
+  onUpdateSession,
+  onAnalyzeSession,
+}) {
   const [filterType, setFilterType] = useState('Todos');
   const [selectedMonth, setSelectedMonth] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -441,11 +450,15 @@ export function Sessions({ sessions = [], onAddSession, onUpdateSession }) {
 
       {/* Listado de tarjetas de sesión ordenadas por fecha descendente */}
       <div className="space-y-3">
-        {filteredSessions.map((session) => {
+        {filteredSessions.map((rawSession) => {
+          const session = getEffectiveSession(rawSession, metricsMode);
           const opponent = getDisplayOpponent(session);
           const goals = Number(session.goals ?? 0);
           const assists = Number(session.assists ?? 0);
           const rpeBadge = getRpeBadgeStyle(session.rpe);
+          const hasRealMetrics = Boolean(
+            metricsMode === 'real' && rawSession.ai_analysis?.real_metrics
+          );
 
           return (
             <button
@@ -475,6 +488,11 @@ export function Sessions({ sessions = [], onAddSession, onUpdateSession }) {
                       <span className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-[#0B0F19]/80 px-2 py-0.5 text-[11px] font-medium text-slate-200">
                         <Swords className="h-3 w-3 text-[#F59E0B]" />
                         vs {opponent}
+                      </span>
+                    )}
+                    {hasRealMetrics && (
+                      <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                        Juego real
                       </span>
                     )}
                   </div>
@@ -532,8 +550,11 @@ export function Sessions({ sessions = [], onAddSession, onUpdateSession }) {
       {/* Modal de detalle y edición */}
       <SessionDetailModal
         session={selectedSession}
+        allSessions={sessions}
+        metricsMode={metricsMode}
         onClose={() => setSelectedSessionId(null)}
         onSave={onUpdateSession}
+        onAnalyze={onAnalyzeSession}
       />
     </div>
   );

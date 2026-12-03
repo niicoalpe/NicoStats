@@ -10,8 +10,16 @@ import {
   Camera,
   Shield,
   RotateCcw,
+  ClipboardCheck,
+  CheckCircle2,
+  AlertTriangle,
+  TrendingDown,
 } from 'lucide-react';
-import { calculateFifaPlayerRatings } from '../utils/metrics';
+import {
+  calculateFifaPlayerRatings,
+  analyzePlayerTrend,
+  getEffectiveSessions,
+} from '../utils/metrics';
 
 const PROFILE_STORAGE_KEY = 'nicostats_fifa_profile_v1';
 const PROFILE_PHOTO_STORAGE_KEY = 'nicostats_profile_photo';
@@ -152,7 +160,7 @@ function formatPossession(seconds) {
   return `${mins}m ${String(secs).padStart(2, '0')}s`;
 }
 
-export function PlayerCardFifa({ sessions = [] }) {
+export function PlayerCardFifa({ sessions = [], metricsMode = 'real' }) {
   const cardRef = useRef(null);
   const profilePhotoInputRef = useRef(null);
   const teamBadgeInputRef = useRef(null);
@@ -169,9 +177,24 @@ export function PlayerCardFifa({ sessions = [] }) {
   const [downloadSuccess, setDownloadSuccess] = useState(false);
   const [downloadError, setDownloadError] = useState(null);
 
+  const effectiveSessions = useMemo(
+    () => getEffectiveSessions(sessions, metricsMode),
+    [sessions, metricsMode]
+  );
+
   const fifa = useMemo(
-    () => calculateFifaPlayerRatings(sessions, profile.position),
-    [sessions, profile.position]
+    () =>
+      calculateFifaPlayerRatings(
+        sessions,
+        profile.position,
+        new Date(),
+        metricsMode
+      ),
+    [sessions, profile.position, metricsMode]
+  );
+  const playerTrend = useMemo(
+    () => analyzePlayerTrend(effectiveSessions, profile.position),
+    [effectiveSessions, profile.position]
   );
   const theme = useMemo(() => getTierTheme(fifa.overall), [fifa.overall]);
 
@@ -726,6 +749,56 @@ export function PlayerCardFifa({ sessions = [] }) {
           )}
         </div>
       </div>
+
+      {/* Resumen del Entrenador del último mes (fuera del contenedor `cardRef` exportable a PNG) */}
+      {playerTrend.sessionCount > 0 && (
+        <div className="mt-5 rounded-xl border border-slate-800/90 bg-[#0B0F19]/80 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ClipboardCheck className="h-4 w-4 text-emerald-400" />
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+                Resumen del Entrenador · Último mes
+              </h4>
+            </div>
+            <span className="text-[11px] text-slate-400">
+              {playerTrend.headline}
+            </span>
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            {playerTrend.strengths.map((item, idx) => (
+              <div
+                key={`strength-${idx}`}
+                className="flex items-start gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-200"
+              >
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                <span>{item}</span>
+              </div>
+            ))}
+
+            {playerTrend.improvements.map((item, idx) => {
+              const isNegative = item.severity === 'negative';
+              return (
+                <div
+                  key={`improvement-${idx}`}
+                  className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
+                    isNegative
+                      ? 'border-rose-500/25 bg-rose-500/10 text-rose-200'
+                      : 'border-amber-500/25 bg-amber-500/10 text-amber-200'
+                  }`}
+                >
+                  {isNegative ? (
+                    <TrendingDown className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                  ) : (
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  )}
+                  <span>{item.text}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

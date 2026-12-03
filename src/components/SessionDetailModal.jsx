@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   X,
   Timer,
@@ -12,24 +12,49 @@ import {
   Save,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
+  TrendingDown,
+  ClipboardCheck,
   Trophy,
   Calendar,
   Footprints,
+  Brain,
+  Sparkles,
+  Loader2,
+  Compass,
+  HeartPulse,
+  RefreshCw,
 } from 'lucide-react';
 import {
   getSessionWorkload,
   getSessionShotSpeedKmh,
+  getSessionIntensityMPerMin,
+  getEffectiveSession,
   calculateWorkloadScore,
+  analyzeSessionPerformance,
 } from '../utils/metrics';
 
 const POSITION_SUGGESTIONS = [
-  'Portero',
-  'Defensa central',
+  'CAD',
+  'CAI',
+  'LD',
+  'LI',
+  'DFC',
+  'MCD',
+  'MC',
+  'MCO',
+  'ED',
+  'EI',
+  'DC',
+  'POR',
+  'Carrilero',
   'Lateral',
+  'Defensa central',
   'Mediocentro',
   'Mediapunta',
   'Extremo',
   'Delantero',
+  'Portero',
 ];
 
 const SURFACE_OPTIONS = [
@@ -105,7 +130,14 @@ function MetricTile({ icon: Icon, label, value, accentClass = 'text-slate-300' }
   );
 }
 
-export function SessionDetailModal({ session, onClose, onSave }) {
+export function SessionDetailModal({
+  session,
+  allSessions = [],
+  metricsMode = 'real',
+  onClose,
+  onSave,
+  onAnalyze,
+}) {
   const [form, setForm] = useState({
     opponent: '',
     position: '',
@@ -119,6 +151,8 @@ export function SessionDetailModal({ session, onClose, onSave }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [analyzingAi, setAnalyzingAi] = useState(false);
+  const [aiError, setAiError] = useState(null);
 
   useEffect(() => {
     if (!session) return;
@@ -140,7 +174,8 @@ export function SessionDetailModal({ session, onClose, onSave }) {
     });
     setSaveError(null);
     setSaveSuccess(false);
-  }, [session]);
+    setAiError(null);
+  }, [session?.id]);
 
   useEffect(() => {
     if (!session) return undefined;
@@ -153,14 +188,60 @@ export function SessionDetailModal({ session, onClose, onSave }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [session, onClose]);
 
-  if (!session) return null;
+  const triggerAiAnalysis = useCallback(
+    async (targetSessionId) => {
+      if (!targetSessionId || typeof onAnalyze !== 'function') return;
+      setAnalyzingAi(true);
+      setAiError(null);
+      try {
+        await onAnalyze(targetSessionId);
+      } catch (err) {
+        setAiError(
+          err?.message || 'No se pudo completar el análisis IA de esta sesión.'
+        );
+      } finally {
+        setAnalyzingAi(false);
+      }
+    },
+    [onAnalyze]
+  );
 
-  const shotSpeedKmh = getSessionShotSpeedKmh(session);
-  const previewWorkload =
-    form.rpe != null
+  const effectiveSession = useMemo(
+    () => (session ? getEffectiveSession(session, metricsMode) : null),
+    [session, metricsMode]
+  );
+
+  const previewWorkload = useMemo(() => {
+    if (!session) return 0;
+    return form.rpe != null
       ? calculateWorkloadScore({ ...session, rpe: form.rpe })
       : getSessionWorkload(session);
+  }, [session, form.rpe]);
+
+  const coachAnalysis = useMemo(() => {
+    if (!effectiveSession) return null;
+    const liveSession = {
+      ...effectiveSession,
+      opponent: form.opponent.trim() || null,
+      position: form.position.trim() || null,
+      is_starter: form.is_starter,
+      goals: Math.max(0, Number(form.goals) || 0),
+      assists: Math.max(0, Number(form.assists) || 0),
+      rpe: form.rpe != null ? Math.min(10, Math.max(1, Number(form.rpe))) : null,
+      surface: form.surface.trim() || null,
+      notes: form.notes.trim() || null,
+      workload_score: previewWorkload,
+    };
+    return analyzeSessionPerformance(liveSession, allSessions);
+  }, [effectiveSession, form, previewWorkload, allSessions]);
+
+  if (!session || !effectiveSession) return null;
+
+  const shotSpeedKmh = getSessionShotSpeedKmh(session);
   const rpeMeta = getRpeMeta(form.rpe);
+  const aiAnalysis = session.ai_analysis || null;
+  const realMetrics = aiAnalysis?.real_metrics || null;
+  const sensorIntensityMPerMin = getSessionIntensityMPerMin(session);
 
   const handleStep = (field, delta) => {
     setSaveSuccess(false);
@@ -190,6 +271,10 @@ export function SessionDetailModal({ session, onClose, onSave }) {
     try {
       await onSave(session.id, payload);
       setSaveSuccess(true);
+      // Dispara re-análisis IA automáticamente en segundo plano para actualizar modal y Dashboard al instante
+      if (typeof onAnalyze === 'function') {
+        void triggerAiAnalysis(session.id);
+      }
     } catch (err) {
       setSaveError(
         err?.message || 'No se pudieron guardar los cambios en la sesión.'
@@ -259,38 +344,47 @@ export function SessionDetailModal({ session, onClose, onSave }) {
         <div className="space-y-6 p-5 sm:p-6">
           {/* Métricas físicas */}
           <section className="space-y-3">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Métricas Físicas
-            </h4>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Métricas Físicas
+              </h4>
+              {realMetrics && (
+                <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  {metricsMode === 'real'
+                    ? 'Mostrando juego real IA'
+                    : 'Mostrando sensor completo'}
+                </span>
+              )}
+            </div>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
               <MetricTile
                 icon={Timer}
                 label="Duración"
-                value={`${session.duration_minutes ?? 0} min`}
+                value={`${effectiveSession.duration_minutes ?? 0} min`}
                 accentClass="text-slate-400"
               />
               <MetricTile
                 icon={Route}
                 label="Distancia"
-                value={`${Number(session.distance_km ?? 0).toFixed(2)} km`}
+                value={`${Number(effectiveSession.distance_km ?? 0).toFixed(2)} km`}
                 accentClass="text-[#10B981]"
               />
               <MetricTile
                 icon={Activity}
                 label="Alta intensidad"
-                value={`${Number(session.high_intensity_km ?? 0).toFixed(2)} km`}
+                value={`${Number(effectiveSession.high_intensity_km ?? 0).toFixed(2)} km`}
                 accentClass="text-sky-400"
               />
               <MetricTile
                 icon={Footprints}
                 label="Sprints"
-                value={session.sprints ?? 0}
+                value={effectiveSession.sprints ?? 0}
                 accentClass="text-purple-400"
               />
               <MetricTile
                 icon={Zap}
                 label="Vel. máxima"
-                value={`${Number(session.max_speed_kmh ?? 0).toFixed(1)} km/h`}
+                value={`${Number(effectiveSession.max_speed_kmh ?? 0).toFixed(1)} km/h`}
                 accentClass="text-[#F59E0B]"
               />
               <MetricTile
@@ -300,6 +394,68 @@ export function SessionDetailModal({ session, onClose, onSave }) {
                 accentClass="text-[#10B981]"
               />
             </div>
+
+            {/* Comparativa rápida Juego real vs Sensor total */}
+            {realMetrics && (
+              <div className="rounded-xl border border-emerald-500/20 bg-[#0B0F19]/80 p-3.5">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Comparativa: Juego real vs Sensor total
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    Sin calentamiento ni descanso
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
+                  <div className="rounded-lg border border-slate-800/80 bg-[#131A2A]/70 px-2.5 py-2">
+                    <p className="text-[10px] text-slate-400">Duración</p>
+                    <p className="font-bold text-emerald-300">
+                      {realMetrics.duration_minutes} min
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                      Total: {session.duration_minutes ?? 0} min
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800/80 bg-[#131A2A]/70 px-2.5 py-2">
+                    <p className="text-[10px] text-slate-400">Distancia</p>
+                    <p className="font-bold text-emerald-300">
+                      {Number(realMetrics.distance_km).toFixed(2)} km
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                      Total: {Number(session.distance_km ?? 0).toFixed(2)} km
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800/80 bg-[#131A2A]/70 px-2.5 py-2">
+                    <p className="text-[10px] text-slate-400">Alta intensidad</p>
+                    <p className="font-bold text-emerald-300">
+                      {Number(realMetrics.high_intensity_km).toFixed(2)} km
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                      Total: {Number(session.high_intensity_km ?? 0).toFixed(2)} km
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800/80 bg-[#131A2A]/70 px-2.5 py-2">
+                    <p className="text-[10px] text-slate-400">Sprints</p>
+                    <p className="font-bold text-emerald-300">
+                      {realMetrics.sprints}
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                      Total: {session.sprints ?? 0}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800/80 bg-[#131A2A]/70 px-2.5 py-2">
+                    <p className="text-[10px] text-slate-400">Intensidad</p>
+                    <p className="font-bold text-emerald-300">
+                      {Number(realMetrics.intensity_m_min).toFixed(1)} m/min
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                      Total: {sensorIntensityMPerMin.toFixed(1)} m/min
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Métricas técnicas */}
@@ -333,6 +489,214 @@ export function SessionDetailModal({ session, onClose, onSave }) {
                 accentClass="text-[#10B981]"
               />
             </div>
+          </section>
+
+          {/* Análisis IA del Entrenador (Gemini) + fallback determinista */}
+          <section className="space-y-3.5 rounded-2xl border border-slate-800/90 bg-[#0B0F19]/85 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-400">
+                  {aiAnalysis ? (
+                    <Brain className="h-4 w-4" />
+                  ) : (
+                    <ClipboardCheck className="h-4 w-4" />
+                  )}
+                </div>
+                <div>
+                  <h4 className="text-sm font-semibold text-white">
+                    {aiAnalysis
+                      ? 'Análisis IA del Entrenador'
+                      : 'Análisis del Entrenador'}
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    {analyzingAi
+                      ? 'Actualizando informe táctico con Gemini...'
+                      : aiAnalysis
+                        ? 'Informe táctico generado por Gemini con bloques de 5 min y datos manuales'
+                        : 'Vista local en vivo · Pulsa para generar el informe completo con IA'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {typeof onAnalyze === 'function' && (
+                  <button
+                    type="button"
+                    onClick={() => triggerAiAnalysis(session.id)}
+                    disabled={analyzingAi}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer"
+                  >
+                    {analyzingAi ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {analyzingAi
+                        ? 'Analizando...'
+                        : aiAnalysis
+                          ? 'Re-analizar con IA'
+                          : 'Analizar con IA'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {aiError && (
+              <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-200">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span>{aiError}</span>
+              </div>
+            )}
+
+            {aiAnalysis ? (
+              <div className="space-y-3">
+                <div className="rounded-xl border border-slate-800 bg-[#131A2A]/90 px-3.5 py-3 space-y-1.5">
+                  <p className="text-xs font-semibold leading-relaxed text-white">
+                    {aiAnalysis.headline}
+                  </p>
+                  {aiAnalysis.real_match_summary && (
+                    <p className="text-xs leading-relaxed text-slate-300">
+                      {aiAnalysis.real_match_summary}
+                    </p>
+                  )}
+                </div>
+
+                {/* Fases detectadas */}
+                {Array.isArray(aiAnalysis.detected_phases) &&
+                  aiAnalysis.detected_phases.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Fases detectadas
+                      </p>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {aiAnalysis.detected_phases.map((ph, idx) => (
+                          <div
+                            key={`modal-phase-${idx}`}
+                            className="rounded-xl border border-slate-800 bg-[#131A2A]/70 px-3 py-2 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-emerald-300">
+                                {ph.phase}
+                              </span>
+                              <span className="text-[11px] text-slate-400">
+                                {ph.time_range}
+                              </span>
+                            </div>
+                            {ph.summary && (
+                              <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                                {ph.summary}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                {/* Positivos, Avisos, Negativos */}
+                <div className="space-y-2">
+                  {(aiAnalysis.positives || []).map((item, idx) => (
+                    <div
+                      key={`ai-pos-${idx}`}
+                      className="flex items-start gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-200"
+                    >
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                      <span>{item}</span>
+                    </div>
+                  ))}
+
+                  {(aiAnalysis.warnings || []).map((item, idx) => (
+                    <div
+                      key={`ai-warn-${idx}`}
+                      className="flex items-start gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-200"
+                    >
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                      <span>{item}</span>
+                    </div>
+                  ))}
+
+                  {(aiAnalysis.negatives || []).map((item, idx) => (
+                    <div
+                      key={`ai-neg-${idx}`}
+                      className="flex items-start gap-2.5 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-rose-200"
+                    >
+                      <TrendingDown className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                      <span>{item}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Consejo táctico + Recuperación */}
+                {(aiAnalysis.tactical_tip || aiAnalysis.recovery_tip) && (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {aiAnalysis.tactical_tip && (
+                      <div className="flex items-start gap-2.5 rounded-xl border border-indigo-500/25 bg-indigo-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-indigo-200">
+                        <Compass className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" />
+                        <div>
+                          <p className="font-semibold text-indigo-300">
+                            Consejo táctico
+                          </p>
+                          <p className="mt-0.5">{aiAnalysis.tactical_tip}</p>
+                        </div>
+                      </div>
+                    )}
+                    {aiAnalysis.recovery_tip && (
+                      <div className="flex items-start gap-2.5 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-sky-200">
+                        <HeartPulse className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+                        <div>
+                          <p className="font-semibold text-sky-300">
+                            Recuperación
+                          </p>
+                          <p className="mt-0.5">{aiAnalysis.recovery_tip}</p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              coachAnalysis && (
+                <div className="space-y-3">
+                  <p className="rounded-xl border border-slate-800 bg-[#131A2A]/90 px-3.5 py-2.5 text-xs font-medium leading-relaxed text-slate-100">
+                    {coachAnalysis.headline}
+                  </p>
+
+                  <div className="space-y-2">
+                    {coachAnalysis.positives.map((item, idx) => (
+                      <div
+                        key={`pos-${idx}`}
+                        className="flex items-start gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-200"
+                      >
+                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                        <span>{item}</span>
+                      </div>
+                    ))}
+
+                    {coachAnalysis.warnings.map((item, idx) => (
+                      <div
+                        key={`warn-${idx}`}
+                        className="flex items-start gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-200"
+                      >
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                        <span>{item}</span>
+                      </div>
+                    ))}
+
+                    {coachAnalysis.negatives.map((item, idx) => (
+                      <div
+                        key={`neg-${idx}`}
+                        className="flex items-start gap-2.5 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-rose-200"
+                      >
+                        <TrendingDown className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                        <span>{item}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )
+            )}
           </section>
 
           {/* Formulario editable de campos manuales */}

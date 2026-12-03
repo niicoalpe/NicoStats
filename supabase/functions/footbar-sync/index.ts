@@ -11,6 +11,10 @@ import {
   type FootbarTokenResponse,
   type OAuthTokenRow,
 } from '../_shared/footbar.ts';
+import {
+  generateSessionAiAnalysis,
+  type SessionForAi,
+} from '../_shared/gemini.ts';
 import { createSupabaseAdmin } from '../_shared/supabaseAdmin.ts';
 
 // Margen de seguridad de 5 minutos antes de la expiración real del access_token
@@ -409,16 +413,23 @@ Deno.serve(async (req: Request): Promise<Response> => {
         ignoreDuplicates: false,
       });
 
-    // Fallback seguro si las columnas opcionales (max_shot_speed_kmh / time_with_ball_seconds) aún no existen en Supabase
+    // Fallback seguro si las columnas opcionales (max_shot_speed_kmh / time_with_ball_seconds / raw_json) aún no existen en Supabase
     if (
       upsertError &&
-      /max_shot_speed_kmh|time_with_ball_seconds|schema cache/i.test(upsertError.message || '')
+      /max_shot_speed_kmh|time_with_ball_seconds|raw_json|schema cache/i.test(
+        upsertError.message || '',
+      )
     ) {
       console.warn(
-        '[footbar-sync] Columnas opcionales no encontradas en sessions; reintentando sin max_shot_speed_kmh/time_with_ball_seconds.',
+        '[footbar-sync] Columnas opcionales no encontradas en sessions; reintentando sin max_shot_speed_kmh/time_with_ball_seconds/raw_json.',
       );
       const fallbackRows = upsertRows.map(
-        ({ max_shot_speed_kmh: _shotSpeed, time_with_ball_seconds: _twb, ...core }) => core,
+        ({
+          max_shot_speed_kmh: _shotSpeed,
+          time_with_ball_seconds: _twb,
+          raw_json: _rawJson,
+          ...core
+        }) => core,
       );
       const retry = await supabase
         .from('sessions')
@@ -440,6 +451,65 @@ Deno.serve(async (req: Request): Promise<Response> => {
       );
     }
 
+    // 7. Auto-análisis IA de hasta las 2 sesiones más recientes con ai_analysis IS NULL
+    let aiAnalyzedCount = 0;
+    try {
+      const { data: pendingSessions, error: pendingError } = await supabase
+        .from('sessions')
+        .select('*')
+        .is('ai_analysis', null)
+        .order('date', { ascending: false })
+        .limit(2);
+
+      if (pendingError) {
+        console.warn(
+          '[footbar-sync] No se pudieron consultar sesiones pendientes de análisis IA:',
+          pendingError.message,
+        );
+      } else if (Array.isArray(pendingSessions) && pendingSessions.length > 0) {
+        for (const pending of pendingSessions as SessionForAi[]) {
+          if (!pending?.id) continue;
+
+          const sessionType = pending.type || 'Partido';
+          const { data: recentSameType } = await supabase
+            .from('sessions')
+            .select(
+              'id, date, title, type, duration_minutes, distance_km, high_intensity_km, sprints, max_speed_kmh, max_shot_speed_kmh, time_with_ball_seconds, passes, shots, workload_score, opponent, position, is_starter, surface, goals, assists, rpe, notes',
+            )
+            .eq('type', sessionType)
+            .neq('id', pending.id)
+            .order('date', { ascending: false })
+            .limit(5);
+
+          const analysis = await generateSessionAiAnalysis(
+            pending,
+            (recentSameType as SessionForAi[] | null) ?? [],
+          );
+
+          if (analysis) {
+            const { error: saveAiError } = await supabase
+              .from('sessions')
+              .update({ ai_analysis: analysis })
+              .eq('id', pending.id);
+
+            if (saveAiError) {
+              console.warn(
+                `[footbar-sync] Error guardando ai_analysis para sesión ${pending.id}:`,
+                saveAiError.message,
+              );
+            } else {
+              aiAnalyzedCount += 1;
+            }
+          }
+        }
+      }
+    } catch (aiErr) {
+      console.warn(
+        '[footbar-sync] Error durante el auto-análisis IA (sincronización no afectada):',
+        aiErr instanceof Error ? aiErr.message : String(aiErr),
+      );
+    }
+
     const importedCount = footbarIds.filter((id) => !rpeByFootbarId.has(id)).length;
     const updatedCount = upsertRows.length - importedCount;
 
@@ -448,6 +518,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       synced: upsertRows.length,
       imported: importedCount,
       updated: updatedCount,
+      ai_analyzed: aiAnalyzedCount,
       token_refreshed: tokenRefreshed,
       message:
         importedCount > 0

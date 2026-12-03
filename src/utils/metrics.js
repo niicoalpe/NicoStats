@@ -32,6 +32,46 @@ function normalizeDate(input) {
 }
 
 /**
+ * Devuelve la sesión con métricas reales de juego cuando `mode === 'real'`
+ * y existe `session.ai_analysis?.real_metrics`, sustituyendo `duration_minutes`,
+ * `distance_km`, `high_intensity_km` y `sprints` (conservando `max_speed_kmh`,
+ * `max_shot_speed_kmh`, `passes`, `shots` y `workload_score`).
+ */
+export function getEffectiveSession(session, mode = 'real') {
+  if (!session || typeof session !== 'object') return session;
+  const realMetrics = session.ai_analysis?.real_metrics;
+  if (mode !== 'real' || !realMetrics || typeof realMetrics !== 'object') {
+    return session;
+  }
+
+  return {
+    ...session,
+    duration_minutes:
+      realMetrics.duration_minutes != null && Number.isFinite(Number(realMetrics.duration_minutes))
+        ? Number(realMetrics.duration_minutes)
+        : session.duration_minutes,
+    distance_km:
+      realMetrics.distance_km != null && Number.isFinite(Number(realMetrics.distance_km))
+        ? Number(realMetrics.distance_km)
+        : session.distance_km,
+    high_intensity_km:
+      realMetrics.high_intensity_km != null && Number.isFinite(Number(realMetrics.high_intensity_km))
+        ? Number(realMetrics.high_intensity_km)
+        : session.high_intensity_km,
+    sprints:
+      realMetrics.sprints != null && Number.isFinite(Number(realMetrics.sprints))
+        ? Number(realMetrics.sprints)
+        : session.sprints,
+    _using_real_metrics: true,
+  };
+}
+
+export function getEffectiveSessions(sessions = [], mode = 'real') {
+  if (!Array.isArray(sessions)) return [];
+  return sessions.map((s) => getEffectiveSession(s, mode));
+}
+
+/**
  * Calcula el `workload_score` de una sesión combinando duración, distancia,
  * sprints, acciones de alta intensidad y esfuerzo percibido (RPE).
  *
@@ -402,17 +442,114 @@ const DEFAULT_OVR_WEIGHTS = {
   posesion: 0.16,
 };
 
+const FIFA_PROFILE_STORAGE_KEY = 'nicostats_fifa_profile_v1';
+
+const PHYSICAL_ALARM_KEYWORDS = [
+  { key: 'pinchazo', label: 'pinchazo' },
+  { key: 'lesion', label: 'lesión' },
+  { key: 'sobrecarga', label: 'sobrecarga' },
+  { key: 'molestia', label: 'molestia' },
+  { key: 'dolor', label: 'dolor' },
+  { key: 'cargado', label: 'carga muscular' },
+  { key: 'tobillo', label: 'tobillo' },
+  { key: 'rodilla', label: 'rodilla' },
+  { key: 'isquio', label: 'isquiotibiales' },
+  { key: 'gemelo', label: 'gemelo' },
+];
+
+function stripAccents(text) {
+  return String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+export function isMatchSession(session = {}) {
+  const type = stripAccents(session?.type);
+  return type.includes('partido') || type.includes('match');
+}
+
+function getSavedCardPosition(fallback = 'MC') {
+  try {
+    if (typeof localStorage === 'undefined') return fallback;
+    const raw = localStorage.getItem(FIFA_PROFILE_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.position === 'string' && parsed.position.trim()) {
+      return parsed.position.trim().toUpperCase();
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+/**
+ * Normaliza una posición (código FIFA o texto en español) al código táctico estándar.
+ */
+export function normalizePositionCode(rawPosition, fallback = null) {
+  const fallbackCode = fallback || getSavedCardPosition('MC');
+  if (typeof rawPosition !== 'string' || !rawPosition.trim()) {
+    return fallbackCode;
+  }
+
+  const upper = rawPosition.trim().toUpperCase();
+  if (POSITION_OVR_WEIGHTS[upper]) {
+    return upper;
+  }
+
+  const normalized = stripAccents(rawPosition);
+  if (normalized.includes('portero') || normalized === 'gk') return 'POR';
+  if (normalized.includes('carrilero izq')) return 'CAI';
+  if (normalized.includes('carrilero')) return 'CAD';
+  if (normalized.includes('lateral izq')) return 'LI';
+  if (normalized.includes('lateral')) return 'LD';
+  if (normalized.includes('central') || normalized.includes('defensa')) return 'DFC';
+  if (normalized.includes('pivote') || normalized.includes('defensivo')) return 'MCD';
+  if (normalized.includes('mediapunta') || normalized.includes('enganche')) return 'MCO';
+  if (normalized.includes('mediocentro') || normalized.includes('centrocampista') || normalized.includes('medio')) return 'MC';
+  if (normalized.includes('extremo izq')) return 'EI';
+  if (normalized.includes('extremo')) return 'ED';
+  if (normalized.includes('delantero') || normalized.includes('punta') || normalized.includes('ariete')) return 'DC';
+
+  return fallbackCode;
+}
+
+function getPositionGroup(posCode) {
+  if (['CAD', 'CAI', 'LD', 'LI'].includes(posCode)) return 'wingback';
+  if (posCode === 'DFC') return 'defender';
+  if (posCode === 'POR') return 'goalkeeper';
+  if (['MC', 'MCD', 'MCO'].includes(posCode)) return 'midfielder';
+  if (['DC', 'ED', 'EI'].includes(posCode)) return 'attacker';
+  return 'midfielder';
+}
+
+function weightedAverage(items, getVal, getWeight) {
+  let weightedSum = 0;
+  let totalWeight = 0;
+  for (const item of items) {
+    const val = getVal(item);
+    const weight = getWeight(item);
+    if (!Number.isFinite(val) || !Number.isFinite(weight) || weight <= 0) continue;
+    weightedSum += val * weight;
+    totalWeight += weight;
+  }
+  return totalWeight > 0 ? weightedSum / totalWeight : 0;
+}
+
 /**
  * Calcula las puntuaciones de la Carta FIFA (0-99) usando las medias de los últimos 30 días
  * y pondera el OVR en función de la posición elegida.
- * Usa las columnas reales de `sessions` (`max_speed_kmh`, `distance_km`, `high_intensity_km`,
- * `sprints`, `shots`, `passes`, `duration_minutes`) y aplica fallbacks limpios si
- * `max_shot_speed_kmh` o `time_with_ball_seconds` no están presentes aún.
+ * - Los partidos ponderan con peso 1.0 y los entrenamientos con peso 0.35 para que
+ *   entrenamientos suaves no hundan el OVR.
+ * - En entrenamientos se prioriza el ritmo por minuto (m/min y sprints/min) en lugar del volumen bruto.
+ * - Aplica un bonus controlado en Tiro y Pase por goles y asistencias en partidos recientes.
  */
 export function calculateFifaPlayerRatings(
   sessions = [],
   positionOrDate = 'MC',
-  referenceDate = new Date()
+  referenceDate = new Date(),
+  metricsMode = 'real'
 ) {
   let position = 'MC';
   let refInput = referenceDate;
@@ -420,24 +557,27 @@ export function calculateFifaPlayerRatings(
   if (positionOrDate instanceof Date) {
     refInput = positionOrDate;
   } else if (typeof positionOrDate === 'string' && positionOrDate.trim()) {
-    position = positionOrDate.trim().toUpperCase();
+    position = normalizePositionCode(positionOrDate, 'MC');
   }
 
+  const effectiveSessions = getEffectiveSessions(sessions, metricsMode);
   const ref = normalizeDate(refInput) || normalizeDate(new Date());
 
-  const recent30d = sessions.filter((s) => {
+  const recent30d = effectiveSessions.filter((s) => {
     const d = normalizeDate(s.date || s.played_at || s.created_at);
     if (!d) return false;
     const diffDays = Math.floor((ref.getTime() - d.getTime()) / MS_PER_DAY);
     return diffDays >= 0 && diffDays <= 30;
   });
 
-  const windowFallback = recent30d.length === 0 && sessions.length > 0;
-  const scoped = recent30d.length > 0 ? recent30d : sessions;
+  const windowFallback = recent30d.length === 0 && effectiveSessions.length > 0;
+  const scoped = recent30d.length > 0 ? recent30d : effectiveSessions;
 
   if (scoped.length === 0) {
     return {
       overall: 0,
+      position,
+      weights: POSITION_OVR_WEIGHTS[position] || DEFAULT_OVR_WEIGHTS,
       ratings: {
         ritmo: 0,
         fisico: 0,
@@ -455,6 +595,15 @@ export function calculateFifaPlayerRatings(
         passes: 0,
         possessionSeconds: 0,
       },
+      bonuses: {
+        tiro: 0,
+        pase: 0,
+        ovr: 0,
+        recentMatchGoals: 0,
+        recentMatchAssists: 0,
+      },
+      matchCount: 0,
+      trainingCount: 0,
       sessionCount: 0,
       windowDays: 30,
       windowFallback: false,
@@ -466,61 +615,141 @@ export function calculateFifaPlayerRatings(
   }
 
   const count = scoped.length;
-  const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
+  const matchSessions = scoped.filter((s) => isMatchSession(s));
+  const trainingSessions = scoped.filter((s) => !isMatchSession(s));
 
-  const maxSpeeds = scoped.map((s) => Math.max(0, toFiniteNumber(s.max_speed_kmh)));
-  const positiveSpeeds = maxSpeeds.filter((v) => v > 0);
-  const avgMaxSpeedKmh = avg(positiveSpeeds.length ? positiveSpeeds : maxSpeeds);
+  const getWeight = (s) => (isMatchSession(s) ? 1.0 : 0.35);
 
-  const avgDistanceKm = avg(scoped.map((s) => Math.max(0, toFiniteNumber(s.distance_km))));
-  const avgHighIntensityKm = avg(
-    scoped.map((s) => Math.max(0, toFiniteNumber(s.high_intensity_km)))
+  // Velocidad punta ponderada (solo sesiones con dato > 0)
+  const positiveSpeedSessions = scoped.filter((s) => toFiniteNumber(s.max_speed_kmh) > 0);
+  const avgMaxSpeedKmh = weightedAverage(
+    positiveSpeedSessions.length ? positiveSpeedSessions : scoped,
+    (s) => Math.max(0, toFiniteNumber(s.max_speed_kmh)),
+    getWeight
   );
-  const avgSprints = avg(scoped.map((s) => Math.max(0, toFiniteNumber(s.sprints))));
-  const avgShots = avg(scoped.map((s) => Math.max(0, toFiniteNumber(s.shots))));
-  const avgPasses = avg(scoped.map((s) => Math.max(0, toFiniteNumber(s.passes))));
+
+  // En entrenamientos proyectamos el ritmo por minuto (m/min y sprints/min) a un bloque de 80 min
+  // para valorar la intensidad real y no penalizar por entrenamientos más cortos o suaves.
+  const getEffectiveDistanceKm = (s) => {
+    const rawDist = Math.max(0, toFiniteNumber(s.distance_km));
+    if (isMatchSession(s)) return rawDist;
+    const intensity = getSessionIntensityMPerMin(s);
+    if (intensity > 0) {
+      return Math.min(11.5, Math.max(rawDist, (intensity * 80) / 1000));
+    }
+    return rawDist;
+  };
+
+  const getEffectiveSprints = (s) => {
+    const rawSprints = Math.max(0, toFiniteNumber(s.sprints));
+    if (isMatchSession(s)) return rawSprints;
+    const durationMin = Math.max(0, toFiniteNumber(s.duration_minutes ?? s.duration));
+    if (durationMin >= 15 && rawSprints > 0) {
+      const projected = (rawSprints / durationMin) * 80;
+      return Math.min(38, Math.max(rawSprints, projected));
+    }
+    return rawSprints;
+  };
+
+  const avgDistanceKm = weightedAverage(
+    scoped,
+    (s) => Math.max(0, toFiniteNumber(s.distance_km)),
+    getWeight
+  );
+  const effectiveDistanceKm = weightedAverage(scoped, getEffectiveDistanceKm, getWeight);
+
+  const avgHighIntensityKm = weightedAverage(
+    scoped,
+    (s) => Math.max(0, toFiniteNumber(s.high_intensity_km)),
+    getWeight
+  );
+  const avgSprints = weightedAverage(
+    scoped,
+    (s) => Math.max(0, toFiniteNumber(s.sprints)),
+    getWeight
+  );
+  const effectiveSprints = weightedAverage(scoped, getEffectiveSprints, getWeight);
+
+  const avgShots = weightedAverage(
+    scoped,
+    (s) => Math.max(0, toFiniteNumber(s.shots)),
+    getWeight
+  );
+  const avgPasses = weightedAverage(
+    scoped,
+    (s) => Math.max(0, toFiniteNumber(s.passes)),
+    getWeight
+  );
 
   // Velocidad de tiro: usar datos reales si existen, si no fallback limpio
-  const realShotSpeeds = scoped.map((s) => getSessionShotSpeedKmh(s)).filter((v) => v > 0);
-  const shotSpeedEstimated = realShotSpeeds.length === 0;
+  const realShotSpeedSessions = scoped.filter((s) => getSessionShotSpeedKmh(s) > 0);
+  const shotSpeedEstimated = realShotSpeedSessions.length === 0;
   const avgShotSpeedKmh = shotSpeedEstimated
     ? avgShots > 0 || avgMaxSpeedKmh > 0
       ? Math.round((64 + Math.min(24, avgMaxSpeedKmh * 0.55) + Math.min(12, avgShots * 1.4)) * 10) / 10
       : 0
-    : avg(realShotSpeeds);
+    : weightedAverage(realShotSpeedSessions, (s) => getSessionShotSpeedKmh(s), getWeight);
 
   // Posesión (segundos con balón): usar datos reales si existen, si no estimación limpia desde pases + tiros
-  const realPossession = scoped
-    .map((s) => getSessionPossessionSeconds(s))
-    .filter((v) => v > 0);
-  const possessionEstimated = realPossession.length === 0;
+  const realPossessionSessions = scoped.filter((s) => getSessionPossessionSeconds(s) > 0);
+  const possessionEstimated = realPossessionSessions.length === 0;
   const avgPossessionSeconds = possessionEstimated
     ? Math.round(avgPasses * 2.6 + avgShots * 2.0)
-    : avg(realPossession);
+    : weightedAverage(realPossessionSessions, (s) => getSessionPossessionSeconds(s), getWeight);
+
+  // Bonus controlado por goles y asistencias en partidos de los últimos 30 días
+  const recentMatchesForBonus = recent30d.filter((s) => isMatchSession(s));
+  const recentMatchGoals = recentMatchesForBonus.reduce(
+    (sum, s) => sum + Math.max(0, toFiniteNumber(s.goals)),
+    0
+  );
+  const recentMatchAssists = recentMatchesForBonus.reduce(
+    (sum, s) => sum + Math.max(0, toFiniteNumber(s.assists)),
+    0
+  );
+  const goalsBonus = recentMatchGoals > 0 ? Math.min(6, Math.round(recentMatchGoals * 2)) : 0;
+  const assistsBonus =
+    recentMatchAssists > 0 ? Math.min(5, Math.round(recentMatchAssists * 1.8)) : 0;
+  const ovrBonus =
+    recentMatchGoals > 0 || recentMatchAssists > 0
+      ? Math.min(3, Math.round(recentMatchGoals * 0.8 + recentMatchAssists * 0.6))
+      : 0;
 
   // 1. Ritmo (max_speed_kmh: 20 -> 50, 34 -> 99)
   const ritmo = scaleToRating(avgMaxSpeedKmh, 20, 34, 50, 99);
 
-  // 2. Físico (distance_km + sprints + leve aporte de high_intensity_km)
-  const distScore = scaleToRating(avgDistanceKm, 2.5, 10.5, 48, 99);
-  const sprintScore = scaleToRating(avgSprints, 6, 34, 48, 99);
+  // 2. Físico (usa distancia y sprints ajustados por ritmo/min en entrenamientos)
+  const distScore = scaleToRating(effectiveDistanceKm, 2.5, 10.5, 48, 99);
+  const sprintScore = scaleToRating(effectiveSprints, 6, 34, 48, 99);
   const hiBonus = avgHighIntensityKm > 0 ? Math.min(4, avgHighIntensityKm * 1.8) : 0;
   const fisico =
     distScore > 0 || sprintScore > 0
       ? clampRating(distScore * 0.55 + sprintScore * 0.45 + hiBonus, 40, 99)
       : 0;
 
-  // 3. Tiro (max_shot_speed_kmh + shots; si no hay velocidad de tiro real, mayor peso a shots)
+  // 3. Tiro (max_shot_speed_kmh + shots + bonus controlado por goles recientes)
   const shotsVolScore = scaleToRating(avgShots, 1, 10, 48, 99);
   const shotSpeedScore = scaleToRating(avgShotSpeedKmh, 62, 112, 50, 99);
-  const tiro = shotSpeedEstimated
+  const baseTiro = shotSpeedEstimated
     ? avgShots > 0
       ? clampRating(shotsVolScore * 0.72 + shotSpeedScore * 0.28, 40, 95)
       : 0
     : clampRating(shotSpeedScore * 0.6 + shotsVolScore * 0.4, 40, 99);
+  const tiro =
+    baseTiro > 0
+      ? clampRating(baseTiro + goalsBonus, 40, 99)
+      : goalsBonus > 0
+        ? clampRating(58 + goalsBonus, 40, 99)
+        : 0;
 
-  // 4. Pase (passes: 12 -> 50, 72 -> 99)
-  const pase = scaleToRating(avgPasses, 12, 72, 50, 99);
+  // 4. Pase (passes: 12 -> 50, 72 -> 99 + bonus controlado por asistencias recientes)
+  const basePase = scaleToRating(avgPasses, 12, 72, 50, 99);
+  const pase =
+    basePase > 0
+      ? clampRating(basePase + assistsBonus, 40, 99)
+      : assistsBonus > 0
+        ? clampRating(58 + assistsBonus, 40, 99)
+        : 0;
 
   // 5. Posesión (time_with_ball_seconds: 40s -> 50, 260s -> 99)
   const posesion = scaleToRating(avgPossessionSeconds, 40, 260, 50, 99);
@@ -533,7 +762,8 @@ export function calculateFifaPlayerRatings(
           fisico * weights.fisico +
           tiro * weights.tiro +
           pase * weights.pase +
-          posesion * weights.posesion,
+          posesion * weights.posesion +
+          ovrBonus,
         40,
         99
       )
@@ -560,6 +790,15 @@ export function calculateFifaPlayerRatings(
       passes: Math.round(avgPasses * 10) / 10,
       possessionSeconds: Math.round(avgPossessionSeconds),
     },
+    bonuses: {
+      tiro: goalsBonus,
+      pase: assistsBonus,
+      ovr: ovrBonus,
+      recentMatchGoals,
+      recentMatchAssists,
+    },
+    matchCount: matchSessions.length,
+    trainingCount: trainingSessions.length,
     sessionCount: count,
     windowDays: 30,
     windowFallback,
@@ -567,6 +806,513 @@ export function calculateFifaPlayerRatings(
       shotSpeedEstimated,
       possessionEstimated,
     },
+  };
+}
+
+/**
+ * Motor de "Análisis del Entrenador" por sesión.
+ * Compara la sesión frente a la media histórica del mismo tipo (partido vs partido,
+ * entrenamiento vs entrenamiento) e integra todos los campos manuales.
+ *
+ * @param {Object} session - Sesión a analizar (puede ser un borrador en vivo del modal).
+ * @param {Array<Object>} [allSessions=[]] - Historial completo de sesiones.
+ * @returns {{ headline: string, positives: string[], warnings: string[], negatives: string[] }}
+ */
+export function analyzeSessionPerformance(session = {}, allSessions = []) {
+  const positives = [];
+  const warnings = [];
+  const negatives = [];
+
+  if (!session || typeof session !== 'object') {
+    return {
+      headline: 'Sin datos suficientes para analizar la sesión.',
+      positives,
+      warnings,
+      negatives,
+    };
+  }
+
+  const isMatch = isMatchSession(session);
+  const posCode = normalizePositionCode(session.position);
+  const posGroup = getPositionGroup(posCode);
+  const isSub = isMatch && session.is_starter === false;
+
+  const rawOpponent =
+    typeof session.opponent === 'string' ? session.opponent.trim() : '';
+  const opponent =
+    isMatch && rawOpponent && rawOpponent.toLowerCase() !== 'entrenamiento'
+      ? rawOpponent
+      : '';
+  const vsSuffix = opponent ? ` ante ${opponent}` : '';
+
+  const durationMin = Math.max(0, toFiniteNumber(session.duration_minutes ?? session.duration));
+  const distanceKm = Math.max(0, toFiniteNumber(session.distance_km));
+  const maxSpeedKmh = Math.max(0, toFiniteNumber(session.max_speed_kmh));
+  const sprints = Math.max(0, toFiniteNumber(session.sprints));
+  const passes = Math.max(0, toFiniteNumber(session.passes));
+  const shots = Math.max(0, toFiniteNumber(session.shots));
+  const possessionSec = getSessionPossessionSeconds(session);
+  const intensity = getSessionIntensityMPerMin(session);
+  const sprintsPerMin = durationMin > 0 ? sprints / durationMin : 0;
+  const workload = getSessionWorkload(session);
+  const goals = Math.max(0, toFiniteNumber(session.goals));
+  const assists = Math.max(0, toFiniteNumber(session.assists));
+  const hasRpe =
+    session.rpe != null &&
+    session.rpe !== '' &&
+    Number.isFinite(Number(session.rpe)) &&
+    Number(session.rpe) >= 1;
+  const rpe = hasRpe ? Math.min(10, Math.max(1, Number(session.rpe))) : null;
+
+  // 1. Comparativa contextualizada contra el mismo tipo de sesión
+  const sameTypePeers = (Array.isArray(allSessions) ? allSessions : []).filter((s) => {
+    if (!s) return false;
+    if (session.id != null && s.id === session.id) return false;
+    return isMatchSession(s) === isMatch;
+  });
+
+  const hasHistory = sameTypePeers.length >= 2;
+  const meanOf = (list, fn) =>
+    list.length ? list.reduce((acc, item) => acc + fn(item), 0) / list.length : 0;
+
+  const baseline = hasHistory
+    ? {
+        distanceKm: meanOf(sameTypePeers, (s) => Math.max(0, toFiniteNumber(s.distance_km))),
+        maxSpeedKmh: meanOf(
+          sameTypePeers.filter((s) => toFiniteNumber(s.max_speed_kmh) > 0),
+          (s) => toFiniteNumber(s.max_speed_kmh)
+        ) || (isMatch ? 28.5 : 27.0),
+        sprints: meanOf(sameTypePeers, (s) => Math.max(0, toFiniteNumber(s.sprints))),
+        intensity: meanOf(
+          sameTypePeers.filter((s) => getSessionIntensityMPerMin(s) > 0),
+          (s) => getSessionIntensityMPerMin(s)
+        ) || (isMatch ? 92 : 78),
+        sprintsPerMin:
+          meanOf(
+            sameTypePeers.filter((s) => toFiniteNumber(s.duration_minutes) > 0),
+            (s) => Math.max(0, toFiniteNumber(s.sprints)) / toFiniteNumber(s.duration_minutes)
+          ) || (isMatch ? 0.24 : 0.2),
+        passes: meanOf(sameTypePeers, (s) => Math.max(0, toFiniteNumber(s.passes))),
+        shots: meanOf(sameTypePeers, (s) => Math.max(0, toFiniteNumber(s.shots))),
+        possessionSec: meanOf(sameTypePeers, (s) => getSessionPossessionSeconds(s)),
+        workload: meanOf(sameTypePeers, (s) => getSessionWorkload(s)),
+      }
+    : isMatch
+      ? {
+          distanceKm: 7.5,
+          maxSpeedKmh: 28.5,
+          sprints: 20,
+          intensity: 92,
+          sprintsPerMin: 0.24,
+          passes: 34,
+          shots: 3,
+          possessionSec: 110,
+          workload: 235,
+        }
+      : {
+          distanceKm: 5.5,
+          maxSpeedKmh: 27.0,
+          sprints: 15,
+          intensity: 78,
+          sprintsPerMin: 0.2,
+          passes: 32,
+          shots: 3,
+          possessionSec: 100,
+          workload: 165,
+        };
+
+  const isHighWorkload =
+    workload >= Math.max(baseline.workload * 1.12, isMatch ? 260 : 195);
+  const isLowOrMidWorkload =
+    workload <= Math.min(baseline.workload * 0.92, isMatch ? 210 : 155);
+
+  // 2. Prioridad máxima: palabras clave de alarma física en notas
+  const normalizedNotes = stripAccents(session.notes);
+  if (normalizedNotes) {
+    const matchedKeywords = PHYSICAL_ALARM_KEYWORDS.filter((item) =>
+      normalizedNotes.includes(item.key)
+    ).map((item) => item.label);
+
+    if (matchedKeywords.length > 0) {
+      const uniqueLabels = Array.from(new Set(matchedKeywords)).slice(0, 3).join(', ');
+      warnings.push(
+        `Alerta física en notas (${uniqueLabels}): vigila las sensaciones en las próximas 24-48h y evita forzar si persiste el malestar.`
+      );
+    }
+  }
+
+  // 3. Evaluación específica: PARTIDO vs ENTRENAMIENTO
+  if (isMatch) {
+    // 3a. Goles y asistencias en partido
+    if (goals > 0 || assists > 0) {
+      const parts = [];
+      if (goals > 0) parts.push(`${goals} ${goals === 1 ? 'gol' : 'goles'}`);
+      if (assists > 0)
+        parts.push(`${assists} ${assists === 1 ? 'asistencia' : 'asistencias'}`);
+      const contribution = parts.join(' y ');
+
+      if (posGroup === 'wingback' || posGroup === 'defender' || posCode === 'MCD' || posCode === 'POR') {
+        positives.push(
+          `Impacto sobresaliente desde ${posCode}: aportaste ${contribution}${vsSuffix}, un plus enorme para un perfil defensivo/carrilero.`
+        );
+      } else if (isSub) {
+        positives.push(
+          `Revulsivo decisivo desde el banquillo: ${contribution}${vsSuffix} aprovechando tus minutos al máximo.`
+        );
+      } else {
+        positives.push(
+          `Decisivo en el marcador${vsSuffix} con ${contribution}.`
+        );
+      }
+    } else if (
+      (posGroup === 'attacker' || posCode === 'MCO') &&
+      shots >= 4
+    ) {
+      negatives.push(
+        `Generaste peligro con ${shots} tiros desde ${posCode}${vsSuffix}, pero sin gol ni asistencia: margen de mejora en la definición.`
+      );
+    }
+
+    // 3b. Volumen e intensidad según Titular vs Suplente y Posición
+    if (isSub) {
+      if (intensity >= Math.max(baseline.intensity * 1.05, 95) || sprintsPerMin >= Math.max(baseline.sprintsPerMin * 1.1, 0.28)) {
+        positives.push(
+          `Gran chispa entrando como suplente (${intensity.toFixed(0)} m/min y ${(sprintsPerMin * 10).toFixed(1)} sprints cada 10 min), metiendo ritmo inmediato al partido.`
+        );
+      } else if (durationMin > 0 && intensity > 0 && intensity < baseline.intensity * 0.82) {
+        negatives.push(
+          `Entrando desde el banquillo el ritmo fue algo contenido (${intensity.toFixed(0)} m/min): busca activar antes la intensidad en los primeros minutos.`
+        );
+      } else if (durationMin > 0) {
+        warnings.push(
+          `Participación como suplente (${durationMin} min): evaluamos tu intensidad (${intensity.toFixed(0)} m/min) en lugar del volumen total.`
+        );
+      }
+    } else if (posGroup !== 'goalkeeper') {
+      // Titular o sin definir en jugador de campo
+      const distRatio = baseline.distanceKm > 0 ? distanceKm / baseline.distanceKm : 1;
+      if (distanceKm > 0 && (distRatio >= 1.1 || distanceKm >= 9.0)) {
+        const extraRole =
+          posGroup === 'wingback'
+            ? ` clave para dar ida y vuelta como ${posCode}`
+            : '';
+        positives.push(
+          `Despliegue físico destacado${vsSuffix} con ${distanceKm.toFixed(2)} km${extraRole}${hasHistory ? ` (+${Math.round((distRatio - 1) * 100)}% vs tu media en partidos)` : ''}.`
+        );
+      } else if (distanceKm > 0 && distRatio <= 0.78 && durationMin >= 45) {
+        negatives.push(
+          `Volumen de carrera por debajo de tu referencia habitual (${distanceKm.toFixed(2)} km vs ${baseline.distanceKm.toFixed(1)} km medios en partido).`
+        );
+      }
+
+      // Explosividad: velocidad punta y sprints
+      const sprintRatio = baseline.sprints > 0 ? sprints / baseline.sprints : 1;
+      const speedHigh = maxSpeedKmh >= Math.max(baseline.maxSpeedKmh * 1.04, 30.0);
+      const sprintsHigh = sprints >= Math.max(baseline.sprints * 1.15, 22);
+
+      if (speedHigh || sprintsHigh) {
+        if (posGroup === 'wingback') {
+          positives.push(
+            `Banda muy profunda como ${posCode}: ${sprints} sprints y punta de ${maxSpeedKmh.toFixed(1)} km/h para romper líneas.`
+          );
+        } else {
+          positives.push(
+            `Alta explosividad${vsSuffix}: ${sprints} sprints con pico de ${maxSpeedKmh.toFixed(1)} km/h.`
+          );
+        }
+      } else if (
+        (posGroup === 'wingback' || posGroup === 'attacker') &&
+        sprints > 0 &&
+        sprintRatio <= 0.72 &&
+        durationMin >= 45
+      ) {
+        negatives.push(
+          `Poca producción de sprints para un ${posCode} (${sprints} frente a tu media de ${Math.round(baseline.sprints)}): busca más rupturas al espacio.`
+        );
+      }
+    }
+
+    // 3c. Participación con balón adaptada a la posición
+    const passRatio = baseline.passes > 0 ? passes / baseline.passes : 1;
+    if (posGroup === 'midfielder') {
+      if (passes >= Math.max(baseline.passes * 1.12, 42)) {
+        positives.push(
+          `Control del juego como ${posCode}: ${passes} pases${possessionSec > 0 ? ` y ${Math.round(possessionSec)}s con balón` : ''}, liderando la circulación.`
+        );
+      } else if (passes > 0 && passRatio <= 0.75 && !isSub) {
+        negatives.push(
+          `Menor protagonismo con balón para un ${posCode} (${passes} pases vs ${Math.round(baseline.passes)} de media): intenta ofrecerte más entre líneas.`
+        );
+      }
+    } else if (posGroup === 'wingback') {
+      if (passes >= Math.max(baseline.passes * 1.12, 36)) {
+        positives.push(
+          `Buena salida de balón y asociación desde ${posCode} con ${passes} pases completados.`
+        );
+      }
+    } else if (passes >= Math.max(baseline.passes * 1.18, 40)) {
+      positives.push(
+        `Alta participación asociativa${vsSuffix} (${passes} pases).`
+      );
+    }
+  } else {
+    // ENTRENAMIENTO: no penalizar por falta de goles/asistencias ni por menor distancia total
+    const intRatio = baseline.intensity > 0 ? intensity / baseline.intensity : 1;
+    if (intensity > 0 && (intRatio >= 1.1 || intensity >= 90)) {
+      positives.push(
+        `Ritmo de entrenamiento muy alto (${intensity.toFixed(1)} m/min${hasHistory ? `, +${Math.round((intRatio - 1) * 100)}% sobre tu media en entrenos` : ''}).`
+      );
+    } else if (intensity > 0 && intRatio <= 0.78 && durationMin >= 25) {
+      warnings.push(
+        `Entrenamiento de ritmo más contenido (${intensity.toFixed(1)} m/min): útil si era sesión táctica o de descarga, pero con margen si buscabas intensidad.`
+      );
+    }
+
+    if (sprintsPerMin >= Math.max(baseline.sprintsPerMin * 1.15, 0.26) || maxSpeedKmh >= Math.max(baseline.maxSpeedKmh * 1.05, 29.5)) {
+      positives.push(
+        `Buen estímulo neuromuscular en entreno: pico de ${maxSpeedKmh.toFixed(1)} km/h y ${sprints} sprints (${(sprintsPerMin * 10).toFixed(1)} cada 10 min).`
+      );
+    }
+
+    // Volumen técnico en entrenamiento
+    if (passes >= Math.max(baseline.passes * 1.15, 42) || shots >= Math.max(baseline.shots * 1.25, 6)) {
+      positives.push(
+        `Alto volumen técnico con balón (${passes} pases y ${shots} tiros), muy productivo para afinar sensaciones como ${posCode}.`
+      );
+    } else if (posGroup === 'midfielder' && passes > 0 && passes <= baseline.passes * 0.7) {
+      negatives.push(
+        `Volumen bajo de pases en el entreno (${passes}) para tu rol de ${posCode}: aprovecha las tareas para aumentar contactos con balón.`
+      );
+    }
+
+    if (isHighWorkload && (!hasRpe || rpe < 8)) {
+      positives.push(
+        `Carga de entrenamiento sólida (${workload} pts) que suma base física para el próximo partido.`
+      );
+    }
+  }
+
+  // 4. Cruce RPE vs Workload
+  if (hasRpe && workload > 0) {
+    if (rpe >= 8 && isLowOrMidWorkload) {
+      negatives.push(
+        `Desajuste RPE/carga (RPE ${rpe}/10 con carga moderada-baja de ${workload} pts): posible fatiga acumulada o malas sensaciones físicas.`
+      );
+    } else if (rpe <= 5 && isHighWorkload) {
+      positives.push(
+        `Gran estado de forma y eficiencia física: asimilaste una carga alta (${workload} pts) con sensación cómoda (RPE ${rpe}/10).`
+      );
+    } else if (rpe >= 8 && isHighWorkload) {
+      warnings.push(
+        `Sesión muy exigente (RPE ${rpe}/10 y ${workload} pts de carga): prioriza sueño, hidratación y recuperación activa las próximas 24h.`
+      );
+    }
+  }
+
+  // 5. Superficie con alta carga o muchos sprints
+  const normalizedSurface = stripAccents(session.surface);
+  const isHardSurface =
+    normalizedSurface.includes('artificial') ||
+    normalizedSurface.includes('sintetico') ||
+    normalizedSurface.includes('sala') ||
+    normalizedSurface.includes('pista') ||
+    normalizedSurface.includes('indoor');
+
+  if (
+    isHardSurface &&
+    (isHighWorkload || sprints >= Math.max(18, baseline.sprints * 1.12))
+  ) {
+    warnings.push(
+      `Alta exigencia en ${session.surface} (${sprints} sprints · ${workload} pts): incluye estiramientos y descarga muscular/articular para cuidar tendones y gemelos.`
+    );
+  }
+
+  // Fallback positivo si no se disparó ninguno pero la sesión fue sólida
+  if (positives.length === 0 && negatives.length === 0) {
+    positives.push(
+      isMatch
+        ? `Rendimiento equilibrado${vsSuffix} en línea con tu media habitual de partido como ${posCode}.`
+        : `Sesión de entrenamiento constante y controlada (${intensity > 0 ? `${intensity.toFixed(0)} m/min` : `${workload} pts de carga`}).`
+    );
+  }
+
+  // 6. Titular dinámico (headline)
+  let headline;
+  const hasInjuryNote =
+    warnings.length > 0 && warnings[0].startsWith('Alerta física en notas');
+
+  if (hasInjuryNote) {
+    headline = `Sesión con aviso físico prioritario${vsSuffix}: conviene monitorizar molestias antes de volver a exigirte.`;
+  } else if (isMatch) {
+    if (positives.length >= 2 && negatives.length === 0) {
+      headline = isSub
+        ? `Gran impacto desde el banquillo${vsSuffix} actuando como ${posCode}.`
+        : `Partido muy completo${vsSuffix} destacando en tu rol de ${posCode}.`;
+    } else if (negatives.length > positives.length) {
+      headline = `Partido exigente${vsSuffix} con varios puntos claros a pulir en ${posCode}.`;
+    } else if (warnings.length > 0 && positives.length > 0) {
+      headline = `Buen partido${vsSuffix}, aunque con detalles de carga/recuperación a vigilar.`;
+    } else {
+      headline = `Partido sólido${vsSuffix} en línea con tu rendimiento habitual como ${posCode}.`;
+    }
+  } else {
+    if (positives.length >= 2 && negatives.length === 0) {
+      headline = `Entrenamiento de gran calidad e intensidad orientado a tu perfil de ${posCode}.`;
+    } else if (negatives.length > 0) {
+      headline = `Entrenamiento completado con señales a vigilar en sensaciones o ritmo.`;
+    } else if (warnings.length > 0) {
+      headline = `Entrenamiento exigente: buena base física, prioriza recuperar bien.`;
+    } else {
+      headline = `Entrenamiento equilibrado para mantener ritmo competitivo como ${posCode}.`;
+    }
+  }
+
+  return {
+    headline,
+    positives,
+    warnings,
+    negatives,
+  };
+}
+
+/**
+ * Genera un resumen breve del entrenador del último mes (1-2 puntos fuertes y 1 aspecto a mejorar)
+ * para mostrar junto a la Carta FIFA.
+ */
+export function analyzePlayerTrend(sessions = [], position = 'MC', referenceDate = new Date()) {
+  const posCode = normalizePositionCode(position, 'MC');
+  const posGroup = getPositionGroup(posCode);
+  const fifa = calculateFifaPlayerRatings(sessions, posCode, referenceDate);
+
+  if (fifa.sessionCount === 0) {
+    return {
+      headline: 'Sin sesiones suficientes para valorar tu tendencia mensual.',
+      strengths: [],
+      improvements: [],
+      sessionCount: 0,
+      matchCount: 0,
+      trainingCount: 0,
+      windowFallback: false,
+    };
+  }
+
+  const ref = normalizeDate(referenceDate) || normalizeDate(new Date());
+  const recent30d = sessions.filter((s) => {
+    const d = normalizeDate(s.date || s.played_at || s.created_at);
+    if (!d) return false;
+    const diffDays = Math.floor((ref.getTime() - d.getTime()) / MS_PER_DAY);
+    return diffDays >= 0 && diffDays <= 30;
+  });
+  const scoped = recent30d.length > 0 ? recent30d : sessions;
+
+  const strengths = [];
+  const improvements = [];
+
+  const { ratings, averages, bonuses } = fifa;
+  const ratingEntries = [
+    { key: 'ritmo', label: 'Ritmo', value: ratings.ritmo, detail: `${averages.maxSpeedKmh} km/h punta` },
+    { key: 'fisico', label: 'Físico', value: ratings.fisico, detail: `${averages.distanceKm} km y ${averages.sprints} sprints` },
+    { key: 'tiro', label: 'Tiro', value: ratings.tiro, detail: `${averages.shots} tiros/sesión` },
+    { key: 'pase', label: 'Pase', value: ratings.pase, detail: `${averages.passes} pases/sesión` },
+    { key: 'posesion', label: 'Posesión', value: ratings.posesion, detail: `${averages.possessionSeconds}s con balón` },
+  ].filter((item) => item.value > 0);
+
+  const sortedBest = [...ratingEntries].sort((a, b) => b.value - a.value);
+  const sortedWorst = [...ratingEntries].sort((a, b) => a.value - b.value);
+
+  // Punto fuerte 1: contribución directa reciente o mejor atributo para la posición
+  if (bonuses.recentMatchGoals > 0 || bonuses.recentMatchAssists > 0) {
+    const parts = [];
+    if (bonuses.recentMatchGoals > 0) {
+      parts.push(`${bonuses.recentMatchGoals} ${bonuses.recentMatchGoals === 1 ? 'gol' : 'goles'}`);
+    }
+    if (bonuses.recentMatchAssists > 0) {
+      parts.push(`${bonuses.recentMatchAssists} ${bonuses.recentMatchAssists === 1 ? 'asistencia' : 'asistencias'}`);
+    }
+    strengths.push(
+      `Impacto directo en los últimos 30 días: ${parts.join(' y ')} en partido (+${bonuses.tiro} TIR / +${bonuses.pase} PAS).`
+    );
+  }
+
+  if (sortedBest[0]) {
+    const top = sortedBest[0];
+    strengths.push(
+      `Tu punto más diferencial como ${posCode} es el ${top.label} (${top.value} · ${top.detail}).`
+    );
+  }
+
+  if (strengths.length < 2 && sortedBest[1] && sortedBest[1].value >= 70) {
+    const second = sortedBest[1];
+    strengths.push(
+      `Gran regularidad también en ${second.label} (${second.value} · ${second.detail}).`
+    );
+  }
+
+  // Aspecto a mejorar (1 punto claro en ámbar o rojo)
+  const rpeValues = scoped
+    .map((s) => Number(s.rpe))
+    .filter((v) => Number.isFinite(v) && v >= 1);
+  const avgRpe = rpeValues.length
+    ? rpeValues.reduce((a, b) => a + b, 0) / rpeValues.length
+    : 0;
+
+  const hasRecentPhysicalAlarm = scoped.some((s) => {
+    const n = stripAccents(s.notes);
+    return n && PHYSICAL_ALARM_KEYWORDS.some((kw) => n.includes(kw.key));
+  });
+
+  if (hasRecentPhysicalAlarm) {
+    improvements.push({
+      severity: 'negative',
+      text: 'Has anotado molestias físicas en sesiones recientes: prioriza descarga y prevención antes de subir la carga.',
+    });
+  } else if (avgRpe >= 8.2 && rpeValues.length >= 2) {
+    improvements.push({
+      severity: 'warning',
+      text: `Esfuerzo percibido medio elevado (RPE ${avgRpe.toFixed(1)}/10): intercala sesiones más suaves para sostener el pico de forma.`,
+    });
+  } else {
+    // Elegir el atributo más bajo relevante para la posición
+    const weights = POSITION_OVR_WEIGHTS[posCode] || DEFAULT_OVR_WEIGHTS;
+    const weightedWorst = [...ratingEntries].sort(
+      (a, b) => a.value - (weights[a.key] || 0.15) * 40 - (b.value - (weights[b.key] || 0.15) * 40)
+    );
+    const target = weightedWorst[0] || sortedWorst[0];
+
+    if (target) {
+      const tipByKey = {
+        ritmo: `Subir tu velocidad punta (${averages.maxSpeedKmh} km/h) con sprints cortos al 95% elevará tu OVR en ${posCode}.`,
+        fisico: `Aumentar la continuidad en esfuerzos repetidos (${averages.sprints} sprints medios) reforzará tu Físico (${target.value}).`,
+        tiro:
+          posGroup === 'attacker'
+            ? `Margen de crecimiento en Tiro (${target.value}): busca más finalizaciones de calidad en partido.`
+            : `El Tiro (${target.value}) es tu margen más bajo; sumar llegadas desde segunda línea te dará un plus.`,
+        pase: `Aumentar tu volumen de pases (${averages.passes}/sesión) consolidará tu influencia con balón como ${posCode}.`,
+        posesion: `Ganar protagonismo con balón (${averages.possessionSeconds}s medios) equilibrará aún más tu carta.`,
+      };
+
+      improvements.push({
+        severity: target.value < 62 ? 'negative' : 'warning',
+        text: tipByKey[target.key] || `Margen de mejora en ${target.label} (${target.value}).`,
+      });
+    }
+  }
+
+  const headline =
+    fifa.overall >= 80
+      ? `Mes de altísimo nivel como ${posCode} (OVR ${fifa.overall}).`
+      : fifa.overall >= 70
+        ? `Tendencia sólida en los últimos 30 días como ${posCode}.`
+        : `Buena base en construcción como ${posCode} (${fifa.matchCount}P · ${fifa.trainingCount}E).`;
+
+  return {
+    headline,
+    strengths: strengths.slice(0, 2),
+    improvements: improvements.slice(0, 1),
+    sessionCount: fifa.sessionCount,
+    matchCount: fifa.matchCount,
+    trainingCount: fifa.trainingCount,
+    windowFallback: fifa.windowFallback,
   };
 }
 

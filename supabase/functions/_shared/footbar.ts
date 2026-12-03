@@ -100,11 +100,30 @@ export function unwrapFootbarSessionDetail(
   return null;
 }
 
+export interface FootbarRawJsonSubset {
+  start_date: string | null;
+  stop_date: string | null;
+  duration: number | null;
+  playing_time: number | null;
+  match_type: string | null;
+  position: string | null;
+  distance_5min: unknown;
+  sprints_count_5min: unknown;
+  balls_played_5min: unknown;
+  pace_per_km: unknown;
+  acceleration_count: number | null;
+  deceleration_count: number | null;
+  footbar_load: number | null;
+  own_score: number | null;
+  opponent_score: number | null;
+}
+
 /**
  * Payload de upsert hacia la tabla `sessions`.
- * IMPORTANTE: Omite deliberadamente los campos manuales (`opponent`, `goals`,
- * `assists`, `rpe`, `notes`) para que `ON CONFLICT (footbar_session_id) DO UPDATE`
- * nunca sobrescriba las anotaciones del usuario.
+ * IMPORTANTE: Omite deliberadamente los campos manuales (`opponent`, `position`,
+ * `is_starter`, `surface`, `goals`, `assists`, `rpe`, `notes`) y `ai_analysis`
+ * para que `ON CONFLICT (footbar_session_id) DO UPDATE` nunca sobrescriba las
+ * anotaciones del usuario ni el análisis IA ya guardado.
  */
 export interface SessionUpsertPayload {
   footbar_session_id: string;
@@ -121,6 +140,7 @@ export interface SessionUpsertPayload {
   passes: number;
   shots: number;
   workload_score: number;
+  raw_json: FootbarRawJsonSubset;
 }
 
 function toFiniteNumber(value: unknown, fallback = 0): number {
@@ -250,6 +270,26 @@ export function mapFootbarSession(
     rpe: existingRpe,
   });
 
+  const raw_json: FootbarRawJsonSubset = {
+    start_date: raw.start_date ?? null,
+    stop_date: raw.stop_date ?? null,
+    duration: raw.duration != null ? toFiniteNumber(raw.duration) : null,
+    playing_time: raw.playing_time != null ? toFiniteNumber(raw.playing_time) : null,
+    match_type: raw.match_type ?? null,
+    position: raw.position ?? null,
+    distance_5min: raw.distance_5min ?? null,
+    sprints_count_5min: raw.sprints_count_5min ?? null,
+    balls_played_5min: raw.balls_played_5min ?? null,
+    pace_per_km: raw.pace_per_km ?? null,
+    acceleration_count:
+      raw.acceleration_count != null ? toFiniteNumber(raw.acceleration_count) : null,
+    deceleration_count:
+      raw.deceleration_count != null ? toFiniteNumber(raw.deceleration_count) : null,
+    footbar_load: raw.footbar_load != null ? toFiniteNumber(raw.footbar_load) : null,
+    own_score: raw.own_score != null ? toFiniteNumber(raw.own_score) : null,
+    opponent_score: raw.opponent_score != null ? toFiniteNumber(raw.opponent_score) : null,
+  };
+
   return {
     footbar_session_id: String(raw.id),
     date,
@@ -265,5 +305,6 @@ export function mapFootbarSession(
     passes,
     shots,
     workload_score,
+    raw_json,
   };
 }

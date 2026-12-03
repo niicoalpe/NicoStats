@@ -1,10 +1,24 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { extractFunctionErrorMessage } from '../lib/footbar';
 import { MOCK_SESSIONS } from '../data/mockSessions';
 import { calculateWorkloadScore } from '../utils/metrics';
 
 const LOCAL_STORAGE_KEY = 'footbar_sessions_v1';
 const DATA_MODE_STORAGE_KEY = 'nicostats_data_mode_v1';
+const METRICS_MODE_STORAGE_KEY = 'nicostats_metrics_mode_v1';
+
+function getInitialMetricsMode() {
+  try {
+    const saved = localStorage.getItem(METRICS_MODE_STORAGE_KEY);
+    if (saved === 'real' || saved === 'sensor') {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'real';
+}
 
 function getInitialMode() {
   if (!isSupabaseConfigured) return 'local';
@@ -25,6 +39,17 @@ export function useSessions() {
   const [error, setError] = useState(null);
   const [mode, setModeState] = useState(getInitialMode);
   const [source, setSource] = useState(getInitialMode);
+  const [metricsMode, setMetricsModeState] = useState(getInitialMetricsMode);
+
+  const setMetricsMode = useCallback((nextMetricsMode) => {
+    const resolved = nextMetricsMode === 'sensor' ? 'sensor' : 'real';
+    try {
+      localStorage.setItem(METRICS_MODE_STORAGE_KEY, resolved);
+    } catch {
+      // ignore storage errors
+    }
+    setMetricsModeState(resolved);
+  }, []);
 
   const setDataMode = useCallback((nextMode) => {
     const resolvedMode =
@@ -184,6 +209,46 @@ export function useSessions() {
     [sessions, source]
   );
 
+  const analyzeSession = useCallback(
+    async (sessionId) => {
+      if (!sessionId) {
+        throw new Error('ID de sesión no válido para analizar.');
+      }
+      if (!isSupabaseConfigured || !supabase || source !== 'supabase') {
+        throw new Error(
+          'El análisis con IA requiere estar conectado a Supabase con sesiones sincronizadas.'
+        );
+      }
+
+      const { data, error: fnError } = await supabase.functions.invoke(
+        'analyze-session',
+        {
+          method: 'POST',
+          body: { sessionId },
+        }
+      );
+
+      if (fnError || !data?.ok || !data?.ai_analysis) {
+        const message = await extractFunctionErrorMessage(
+          fnError,
+          data,
+          'No se pudo completar el análisis IA de la sesión.'
+        );
+        throw new Error(message);
+      }
+
+      const nextAnalysis = data.ai_analysis;
+      setSessions((prev) =>
+        prev.map((item) =>
+          item.id === sessionId ? { ...item, ai_analysis: nextAnalysis } : item
+        )
+      );
+
+      return nextAnalysis;
+    },
+    [source]
+  );
+
   const resetDemoData = useCallback(() => {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(MOCK_SESSIONS));
     if (source === 'local') {
@@ -198,8 +263,11 @@ export function useSessions() {
     source,
     dataMode: mode,
     setDataMode,
+    metricsMode,
+    setMetricsMode,
     addSession,
     updateSession,
+    analyzeSession,
     refreshSessions: fetchSessions,
     resetDemoData,
   };

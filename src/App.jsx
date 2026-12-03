@@ -16,8 +16,11 @@ export default function App() {
     source,
     dataMode,
     setDataMode,
+    metricsMode,
+    setMetricsMode,
     addSession,
     updateSession,
+    analyzeSession,
     refreshSessions,
     resetDemoData,
   } = useSessions();
@@ -38,6 +41,9 @@ export default function App() {
                 sessions={sessions}
                 loading={loading}
                 dataMode={dataMode}
+                metricsMode={metricsMode}
+                onChangeMetricsMode={setMetricsMode}
+                onAnalyzeSession={analyzeSession}
                 onRefreshSessions={refreshSessions}
               />
             }
@@ -47,14 +53,22 @@ export default function App() {
             element={
               <Sessions
                 sessions={sessions}
+                metricsMode={metricsMode}
                 onAddSession={addSession}
                 onUpdateSession={updateSession}
+                onAnalyzeSession={analyzeSession}
               />
             }
           />
           <Route
             path="/progreso"
-            element={<Progress sessions={sessions} dataMode={dataMode} />}
+            element={
+              <Progress
+                sessions={sessions}
+                dataMode={dataMode}
+                metricsMode={metricsMode}
+              />
+            }
           />
           <Route
             path="/ajustes"

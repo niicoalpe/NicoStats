@@ -7,9 +7,14 @@ import { useGoals } from '../hooks/useGoals';
 import {
   calculateMonthlyAverages,
   calculateHistoricalRecords,
+  getEffectiveSessions,
 } from '../utils/metrics';
 
-export function Progress({ sessions = [], dataMode = 'supabase' }) {
+export function Progress({
+  sessions = [],
+  dataMode = 'supabase',
+  metricsMode = 'real',
+}) {
   const {
     allGoals,
     loading: goalsLoading,
@@ -19,8 +24,19 @@ export function Progress({ sessions = [], dataMode = 'supabase' }) {
     toggleGoalActive,
   } = useGoals(dataMode);
 
-  const monthly = useMemo(() => calculateMonthlyAverages(sessions), [sessions]);
-  const records = useMemo(() => calculateHistoricalRecords(sessions), [sessions]);
+  const effectiveSessions = useMemo(
+    () => getEffectiveSessions(sessions, metricsMode),
+    [sessions, metricsMode]
+  );
+
+  const monthly = useMemo(
+    () => calculateMonthlyAverages(effectiveSessions),
+    [effectiveSessions]
+  );
+  const records = useMemo(
+    () => calculateHistoricalRecords(effectiveSessions),
+    [effectiveSessions]
+  );
 
   const recordCards = [
     {
@@ -73,15 +89,15 @@ export function Progress({ sessions = [], dataMode = 'supabase' }) {
       </div>
 
       {/* 1. Gráfica de evolución temporal con media móvil de 4 sesiones */}
-      <EvolutionChart sessions={sessions} />
+      <EvolutionChart sessions={effectiveSessions} />
 
       {/* 2. Carta de Jugador estilo FIFA (últimos 30 días) + descarga PNG */}
-      <PlayerCardFifa sessions={sessions} />
+      <PlayerCardFifa sessions={sessions} metricsMode={metricsMode} />
 
       {/* 3. Gestor de Objetivos (tabla goals) */}
       <GoalsManager
         allGoals={allGoals}
-        sessions={sessions}
+        sessions={effectiveSessions}
         loading={goalsLoading}
         error={goalsError}
         onCreateGoal={createGoal}

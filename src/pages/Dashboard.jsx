@@ -4,18 +4,23 @@ import {
   Activity,
   ArrowDownRight,
   ArrowUpRight,
+  Brain,
   Calendar,
   CheckCircle2,
   Crosshair,
   Flame,
   Gauge,
+  HeartPulse,
   Info,
+  Loader2,
   Minus,
   RefreshCw,
   Route,
   ShieldAlert,
   Sparkles,
+  Swords,
   Target,
+  TrendingDown,
   Trophy,
   AlertTriangle,
   X,
@@ -40,7 +45,9 @@ import {
   calculateACWR,
   calculateHistoricalRecords,
   calculateMonthComparison,
+  getEffectiveSessions,
   getSessionWorkload,
+  resolveSessionOpponent,
 } from '../utils/metrics';
 
 function formatShortDateEs(rawDate) {
@@ -139,10 +146,15 @@ export function Dashboard({
   sessions = [],
   loading = false,
   dataMode = 'supabase',
+  metricsMode = 'real',
+  onChangeMetricsMode,
+  onAnalyzeSession,
   onRefreshSessions,
 }) {
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState(null);
+  const [analyzingLatest, setAnalyzingLatest] = useState(false);
+  const [analyzeError, setAnalyzeError] = useState(null);
 
   const {
     goals: rawGoals,
@@ -151,20 +163,40 @@ export function Dashboard({
     refreshGoals,
   } = useGoals(dataMode);
 
-  const acwr = useMemo(() => calculateACWR(sessions), [sessions]);
-  const records = useMemo(() => calculateHistoricalRecords(sessions), [sessions]);
+  const effectiveSessions = useMemo(
+    () => getEffectiveSessions(sessions, metricsMode),
+    [sessions, metricsMode]
+  );
+
+  const latestSession = useMemo(() => {
+    if (!sessions.length) return null;
+    return [...sessions].sort((a, b) =>
+      String(b.date || b.created_at || '').localeCompare(
+        String(a.date || a.created_at || '')
+      )
+    )[0];
+  }, [sessions]);
+
+  const acwr = useMemo(
+    () => calculateACWR(effectiveSessions),
+    [effectiveSessions]
+  );
+  const records = useMemo(
+    () => calculateHistoricalRecords(effectiveSessions),
+    [effectiveSessions]
+  );
   const monthComparison = useMemo(
-    () => calculateMonthComparison(sessions),
-    [sessions]
+    () => calculateMonthComparison(effectiveSessions),
+    [effectiveSessions]
   );
 
   const activeGoals = useMemo(
-    () => rawGoals.map((g) => normalizeGoal(g, sessions)),
-    [rawGoals, sessions]
+    () => rawGoals.map((g) => normalizeGoal(g, effectiveSessions)),
+    [rawGoals, effectiveSessions]
   );
 
   const chartData = useMemo(() => {
-    return [...sessions]
+    return [...effectiveSessions]
       .sort((a, b) => String(a.date).localeCompare(String(b.date)))
       .slice(-10)
       .map((s) => ({
@@ -173,7 +205,26 @@ export function Dashboard({
         distance: Number(s.distance_km || 0),
         title: s.title,
       }));
-  }, [sessions]);
+  }, [effectiveSessions]);
+
+  const handleAnalyzeLatest = useCallback(async () => {
+    if (!latestSession?.id || typeof onAnalyzeSession !== 'function' || analyzingLatest) {
+      return;
+    }
+    setAnalyzingLatest(true);
+    setAnalyzeError(null);
+    try {
+      await onAnalyzeSession(latestSession.id);
+    } catch (err) {
+      setAnalyzeError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo generar el análisis IA.'
+      );
+    } finally {
+      setAnalyzingLatest(false);
+    }
+  }, [latestSession?.id, onAnalyzeSession, analyzingLatest]);
 
   const handleSyncFootbar = useCallback(async () => {
     if (!isSupabaseConfigured || !supabase) {
@@ -405,28 +456,61 @@ export function Dashboard({
 
   return (
     <div className="space-y-6">
-      {/* 1. Encabezado + Botón Sincronizar con Footbar */}
+      {/* 1. Encabezado + Toggle Juego real/Sensor + Botón Sincronizar con Footbar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-white">
             Dashboard
           </h2>
           <p className="text-sm text-slate-400">
-            Forma física ACWR, récords personales, evolución mensual y objetivos activos.
+            Análisis IA, forma física ACWR, récords personales, evolución mensual y objetivos activos.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleSyncFootbar}
-          disabled={syncing}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#10B981] px-4 py-2.5 text-sm font-semibold text-[#0B0F19] shadow-lg shadow-[#10B981]/15 transition hover:bg-[#10B981]/90 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-        >
-          <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-          <span>
-            {syncing ? 'Sincronizando...' : 'Sincronizar con Footbar'}
-          </span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {typeof onChangeMetricsMode === 'function' && (
+            <div
+              className="inline-flex items-center rounded-xl border border-slate-800 bg-[#131A2A] p-1 text-xs"
+              role="group"
+              aria-label="Modo de métricas"
+            >
+              <button
+                type="button"
+                onClick={() => onChangeMetricsMode('real')}
+                className={`rounded-lg px-2.5 py-1.5 font-semibold transition cursor-pointer ${
+                  metricsMode === 'real'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                }`}
+              >
+                Solo juego real
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeMetricsMode('sensor')}
+                className={`rounded-lg px-2.5 py-1.5 font-semibold transition cursor-pointer ${
+                  metricsMode === 'sensor'
+                    ? 'bg-slate-700/80 text-white border border-slate-600'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                }`}
+              >
+                Sensor completo
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleSyncFootbar}
+            disabled={syncing}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#10B981] px-4 py-2.5 text-sm font-semibold text-[#0B0F19] shadow-lg shadow-[#10B981]/15 transition hover:bg-[#10B981]/90 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+          >
+            <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+            <span>
+              {syncing ? 'Sincronizando...' : 'Sincronizar con Footbar'}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* Notificación de sincronización */}
@@ -468,6 +552,203 @@ export function Dashboard({
           </button>
         </div>
       )}
+
+      {/* 1b. Tarjeta destacada: Último Análisis IA del Entrenador */}
+      {latestSession && (() => {
+        const ai = latestSession.ai_analysis || null;
+        const opponentLabel = resolveSessionOpponent(latestSession);
+        const missingRpe = latestSession.rpe == null || Number(latestSession.rpe) < 1;
+
+        return (
+          <section className="rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-[#131A2A] via-[#131A2A] to-emerald-950/20 p-5 sm:p-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-400">
+                    <Brain className="h-4 w-4" />
+                  </span>
+                  <h3 className="text-base font-semibold text-white">
+                    Último Análisis IA del Entrenador
+                  </h3>
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                      latestSession.type === 'Partido'
+                        ? 'bg-[#F59E0B]/15 text-[#F59E0B]'
+                        : 'bg-[#10B981]/15 text-[#10B981]'
+                    }`}
+                  >
+                    {latestSession.type || 'Sesión'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                  <span className="font-medium text-slate-200">
+                    {latestSession.title}
+                  </span>
+                  {opponentLabel && opponentLabel !== latestSession.title && (
+                    <span className="inline-flex items-center gap-1 text-amber-300">
+                      <Swords className="h-3 w-3" />
+                      vs {opponentLabel}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1">
+                    <Calendar className="h-3 w-3 text-slate-500" />
+                    {formatShortDateEs(latestSession.date)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {ai?.real_metrics && (
+                  <span className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-300">
+                    Juego real: {ai.real_metrics.duration_minutes} min ·{' '}
+                    {Number(ai.real_metrics.distance_km).toFixed(2)} km ·{' '}
+                    {Number(ai.real_metrics.intensity_m_min).toFixed(1)} m/min
+                  </span>
+                )}
+                {!ai && typeof onAnalyzeSession === 'function' && (
+                  <button
+                    type="button"
+                    onClick={handleAnalyzeLatest}
+                    disabled={analyzingLatest}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-[#0B0F19] transition hover:bg-emerald-400 disabled:opacity-60 cursor-pointer"
+                  >
+                    {analyzingLatest ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {analyzingLatest ? 'Analizando...' : 'Analizar con IA'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {analyzeError && (
+              <div className="mt-3 flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span>{analyzeError}</span>
+              </div>
+            )}
+
+            {ai ? (
+              <div className="mt-4 space-y-4">
+                {/* Headline + Real Match Summary */}
+                <div className="rounded-xl border border-slate-800/90 bg-[#0B0F19]/80 p-4 space-y-1.5">
+                  <p className="text-sm font-semibold leading-relaxed text-white">
+                    {ai.headline}
+                  </p>
+                  {ai.real_match_summary && (
+                    <p className="text-xs leading-relaxed text-slate-300">
+                      {ai.real_match_summary}
+                    </p>
+                  )}
+                </div>
+
+                {/* Badges de fases detectadas */}
+                {Array.isArray(ai.detected_phases) && ai.detected_phases.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {ai.detected_phases.map((ph, idx) => (
+                      <span
+                        key={`phase-${idx}`}
+                        title={ph.summary || ''}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0B0F19]/80 px-2.5 py-1 text-[11px] text-slate-200"
+                      >
+                        <span className="font-semibold text-emerald-300">
+                          {ph.phase}
+                        </span>
+                        {ph.time_range && (
+                          <span className="text-slate-400">{ph.time_range}</span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Puntos fuertes + Avisos / Mejoras */}
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {Array.isArray(ai.positives) && ai.positives.length > 0 && (
+                    <div className="space-y-2">
+                      {ai.positives.map((item, idx) => (
+                        <div
+                          key={`ai-pos-${idx}`}
+                          className="flex items-start gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs leading-relaxed text-emerald-200"
+                        >
+                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          <span>{item}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {((Array.isArray(ai.warnings) && ai.warnings.length > 0) ||
+                    (Array.isArray(ai.negatives) && ai.negatives.length > 0)) && (
+                    <div className="space-y-2">
+                      {(ai.warnings || []).map((item, idx) => (
+                        <div
+                          key={`ai-warn-${idx}`}
+                          className="flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200"
+                        >
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                          <span>{item}</span>
+                        </div>
+                      ))}
+                      {(ai.negatives || []).map((item, idx) => (
+                        <div
+                          key={`ai-neg-${idx}`}
+                          className="flex items-start gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs leading-relaxed text-rose-200"
+                        >
+                          <TrendingDown className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                          <span>{item}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Consejo de recuperación */}
+                {ai.recovery_tip && (
+                  <div className="flex items-start gap-2.5 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-sky-200">
+                    <HeartPulse className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+                    <div>
+                      <span className="font-semibold text-sky-300">
+                        Recuperación:{' '}
+                      </span>
+                      <span>{ai.recovery_tip}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="mt-4 rounded-xl border border-dashed border-slate-700/80 bg-[#0B0F19]/60 px-4 py-3.5 text-xs text-slate-400">
+                Esta sesión todavía no tiene análisis IA guardado. Pulsa{' '}
+                <strong className="text-slate-200">Analizar con IA</strong> para
+                separar el juego real del calentamiento/descanso y recibir el informe
+                táctico de Gemini.
+              </div>
+            )}
+
+            {/* Aviso discreto si falta el RPE */}
+            {missingRpe && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[11px] text-amber-200/90">
+                <span className="inline-flex items-center gap-1.5">
+                  <Info className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  Aún no has registrado el RPE de esta sesión. Añádelo para afinar tu
+                  carga ACWR y el análisis del entrenador.
+                </span>
+                <Link
+                  to="/sesiones"
+                  className="font-semibold text-amber-300 underline underline-offset-2 hover:text-amber-200"
+                >
+                  Completar en Sesiones →
+                </Link>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       {/* 2. Tarjeta de Forma Física (ACWR) */}
       <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5 sm:p-6">
