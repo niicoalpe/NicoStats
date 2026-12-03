@@ -1,7 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { MOCK_GOALS } from '../data/mockGoals';
-import { getSessionShotSpeedKmh, getSessionWorkload } from '../utils/metrics';
+import {
+  getSessionIntensityMPerMin,
+  getSessionShotSpeedKmh,
+  getSessionWorkload,
+} from '../utils/metrics';
 
 const LOCAL_GOALS_KEY = 'footbar_goals_v1';
 
@@ -124,12 +128,28 @@ export function computeGoalCurrentFromSessions(goal, sessions = []) {
       return Math.round(
         scopedSessions.reduce((acc, s) => acc + toFiniteNumber(s.shots), 0)
       );
+    case 'high_intensity_km':
+    case 'high_intensity':
+      return (
+        Math.round(
+          scopedSessions.reduce((acc, s) => acc + toFiniteNumber(s.high_intensity_km), 0) * 100
+        ) / 100
+      );
+    case 'intensity_m_min':
+    case 'intensity':
+      return scopedSessions.length
+        ? Math.round(
+            (scopedSessions.reduce((acc, s) => acc + getSessionIntensityMPerMin(s), 0) /
+              scopedSessions.length) *
+              10
+          ) / 10
+        : 0;
     default:
       return 0;
   }
 }
 
-function isGoalActive(row) {
+export function isGoalActive(row) {
   if (!row) return false;
   if (row.is_active === false || row.active === false) return false;
   if (typeof row.status === 'string') {
@@ -160,31 +180,75 @@ export function normalizeGoal(row, sessions = []) {
   const pct =
     targetValue > 0 ? Math.min(100, Math.round((currentValue / targetValue) * 100)) : 0;
 
+  const active = isGoalActive(row);
+
   return {
     id: row.id,
     title: row.title || row.name || 'Objetivo sin título',
     description: row.description || null,
-    metric: row.metric || row.metric_type || null,
+    metric: row.metric || row.metric_type || 'distance_km',
+    period: row.period || row.timeframe || 'monthly',
     unit: row.unit || '',
     targetValue,
     currentValue,
+    hasExplicitCurrent,
     percent: pct,
     completed: Boolean(row.completed) || (targetValue > 0 && currentValue >= targetValue),
     deadline: row.deadline || row.due_date || row.target_date || row.end_date || null,
-    status: row.status || 'active',
+    status: row.status || (active ? 'active' : 'inactive'),
+    isActive: active,
   };
 }
 
+function readLocalGoals() {
+  try {
+    const saved = localStorage.getItem(LOCAL_GOALS_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+    }
+    localStorage.setItem(LOCAL_GOALS_KEY, JSON.stringify(MOCK_GOALS));
+    return MOCK_GOALS;
+  } catch {
+    return MOCK_GOALS;
+  }
+}
+
+function writeLocalGoals(list) {
+  try {
+    localStorage.setItem(LOCAL_GOALS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function extractMissingColumn(errorMessage = '') {
+  const msg = String(errorMessage);
+  const patterns = [
+    /Could not find the '([^']+)' column/i,
+    /column "([^"]+)" of relation/i,
+    /column goals\.([a-zA-Z0-9_]+) does not exist/i,
+  ];
+  for (const re of patterns) {
+    const m = msg.match(re);
+    if (m && m[1]) return m[1];
+  }
+  return null;
+}
+
 export function useGoals(dataMode = 'supabase') {
-  const [goals, setGoals] = useState([]);
+  const [allGoals, setAllGoals] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  const useSupabaseMode =
+    dataMode === 'supabase' && isSupabaseConfigured && Boolean(supabase);
 
   const fetchGoals = useCallback(async () => {
     setLoading(true);
     setError(null);
 
-    if (dataMode === 'supabase' && isSupabaseConfigured && supabase) {
+    if (useSupabaseMode) {
       try {
         const { data, error: sbError } = await supabase
           .from('goals')
@@ -192,56 +256,192 @@ export function useGoals(dataMode = 'supabase') {
           .order('created_at', { ascending: false });
 
         if (sbError) {
-          // Si falla el order por created_at (columna inexistente), reintenta sin order
           if (sbError.message && sbError.message.toLowerCase().includes('created_at')) {
             const { data: fallbackData, error: fallbackError } = await supabase
               .from('goals')
               .select('*');
             if (fallbackError) throw fallbackError;
-            setGoals((fallbackData || []).filter(isGoalActive));
+            setAllGoals(fallbackData || []);
             setLoading(false);
             return;
           }
           throw sbError;
         }
 
-        setGoals((data || []).filter(isGoalActive));
+        setAllGoals(data || []);
         setLoading(false);
         return;
       } catch (err) {
         setError(
           err?.message || 'No se pudieron cargar los objetivos desde Supabase.'
         );
-        setGoals([]);
+        setAllGoals([]);
         setLoading(false);
         return;
       }
     }
 
     // Modo demo local
-    try {
-      const saved = localStorage.getItem(LOCAL_GOALS_KEY);
-      if (saved) {
-        setGoals(JSON.parse(saved).filter(isGoalActive));
-      } else {
-        localStorage.setItem(LOCAL_GOALS_KEY, JSON.stringify(MOCK_GOALS));
-        setGoals(MOCK_GOALS.filter(isGoalActive));
-      }
-    } catch {
-      setGoals(MOCK_GOALS.filter(isGoalActive));
-    } finally {
-      setLoading(false);
-    }
-  }, [dataMode]);
+    setAllGoals(readLocalGoals());
+    setLoading(false);
+  }, [useSupabaseMode]);
 
   useEffect(() => {
     fetchGoals();
   }, [fetchGoals]);
 
+  const createGoal = useCallback(
+    async (goalInput) => {
+      const basePayload = {
+        title: String(goalInput.title || '').trim(),
+        description: goalInput.description ? String(goalInput.description).trim() : null,
+        metric: goalInput.metric || 'distance_km',
+        period: goalInput.period || 'monthly',
+        target_value: Math.max(0, toFiniteNumber(goalInput.target_value, 0)),
+        current_value:
+          goalInput.current_value === '' || goalInput.current_value == null
+            ? null
+            : Math.max(0, toFiniteNumber(goalInput.current_value, 0)),
+        unit: goalInput.unit || '',
+        deadline: goalInput.deadline || null,
+        status: 'active',
+        is_active: true,
+      };
+
+      if (useSupabaseMode) {
+        const payload = { ...basePayload };
+        let lastError = null;
+
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const { data, error: insertError } = await supabase
+            .from('goals')
+            .insert([payload])
+            .select()
+            .single();
+
+          if (!insertError) {
+            setAllGoals((prev) => [data, ...prev]);
+            return data;
+          }
+
+          lastError = insertError;
+          const missingCol = extractMissingColumn(insertError.message);
+          if (missingCol && Object.prototype.hasOwnProperty.call(payload, missingCol)) {
+            delete payload[missingCol];
+            continue;
+          }
+          throw insertError;
+        }
+        throw lastError;
+      }
+
+      const localRow = {
+        ...basePayload,
+        id: `goal-${Date.now()}`,
+        created_at: new Date().toISOString(),
+      };
+      setAllGoals((prev) => {
+        const next = [localRow, ...prev];
+        writeLocalGoals(next);
+        return next;
+      });
+      return localRow;
+    },
+    [useSupabaseMode]
+  );
+
+  const updateGoal = useCallback(
+    async (goalId, updates) => {
+      const cleanUpdates = {};
+      if (updates.title !== undefined) cleanUpdates.title = String(updates.title).trim();
+      if (updates.description !== undefined) {
+        cleanUpdates.description = updates.description
+          ? String(updates.description).trim()
+          : null;
+      }
+      if (updates.metric !== undefined) cleanUpdates.metric = updates.metric;
+      if (updates.period !== undefined) cleanUpdates.period = updates.period;
+      if (updates.target_value !== undefined) {
+        cleanUpdates.target_value = Math.max(0, toFiniteNumber(updates.target_value, 0));
+      }
+      if (updates.current_value !== undefined) {
+        cleanUpdates.current_value =
+          updates.current_value === '' || updates.current_value == null
+            ? null
+            : Math.max(0, toFiniteNumber(updates.current_value, 0));
+      }
+      if (updates.unit !== undefined) cleanUpdates.unit = updates.unit || '';
+      if (updates.deadline !== undefined) cleanUpdates.deadline = updates.deadline || null;
+      if (updates.status !== undefined) cleanUpdates.status = updates.status;
+      if (updates.is_active !== undefined) cleanUpdates.is_active = Boolean(updates.is_active);
+
+      if (useSupabaseMode) {
+        const payload = { ...cleanUpdates };
+        let lastError = null;
+
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const { data, error: updateError } = await supabase
+            .from('goals')
+            .update(payload)
+            .eq('id', goalId)
+            .select()
+            .single();
+
+          if (!updateError) {
+            setAllGoals((prev) =>
+              prev.map((item) => (item.id === goalId ? data : item))
+            );
+            return data;
+          }
+
+          lastError = updateError;
+          const missingCol = extractMissingColumn(updateError.message);
+          if (missingCol && Object.prototype.hasOwnProperty.call(payload, missingCol)) {
+            delete payload[missingCol];
+            if (Object.keys(payload).length === 0) break;
+            continue;
+          }
+          throw updateError;
+        }
+        throw lastError;
+      }
+
+      let updatedRow = null;
+      setAllGoals((prev) => {
+        const next = prev.map((item) => {
+          if (item.id !== goalId) return item;
+          updatedRow = { ...item, ...cleanUpdates };
+          return updatedRow;
+        });
+        writeLocalGoals(next);
+        return next;
+      });
+      return updatedRow;
+    },
+    [useSupabaseMode]
+  );
+
+  const toggleGoalActive = useCallback(
+    async (goalRow) => {
+      const nextActive = !isGoalActive(goalRow);
+      return updateGoal(goalRow.id, {
+        is_active: nextActive,
+        status: nextActive ? 'active' : 'inactive',
+      });
+    },
+    [updateGoal]
+  );
+
+  const goals = useMemo(() => allGoals.filter(isGoalActive), [allGoals]);
+
   return {
     goals,
+    allGoals,
     loading,
     error,
     refreshGoals: fetchGoals,
+    createGoal,
+    updateGoal,
+    toggleGoalActive,
   };
 }

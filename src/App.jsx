@@ -54,7 +54,7 @@ export default function App() {
           />
           <Route
             path="/progreso"
-            element={<Progress sessions={sessions} />}
+            element={<Progress sessions={sessions} dataMode={dataMode} />}
           />
           <Route
             path="/ajustes"

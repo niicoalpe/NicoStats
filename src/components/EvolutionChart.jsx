@@ -1,0 +1,270 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ResponsiveContainer,
+  ComposedChart,
+  Bar,
+  Line,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from 'recharts';
+import { BarChart3, TrendingUp } from 'lucide-react';
+import {
+  EVOLUTION_METRICS,
+  buildSessionEvolutionSeries,
+} from '../utils/metrics';
+
+const RANGE_OPTIONS = [
+  { id: 12, label: 'Últimas 12' },
+  { id: 24, label: 'Últimas 24' },
+  { id: 0, label: 'Todas' },
+];
+
+function CustomTooltip({ active, payload, metric }) {
+  if (!active || !payload || !payload.length) return null;
+  const row = payload[0]?.payload;
+  if (!row) return null;
+
+  return (
+    <div className="rounded-xl border border-slate-700/90 bg-[#0B0F19]/95 px-3.5 py-2.5 text-xs shadow-xl">
+      <div className="mb-1.5 flex items-center justify-between gap-3">
+        <span className="font-semibold text-white">{row.title}</span>
+        <span className="rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+          {row.type}
+        </span>
+      </div>
+      <p className="mb-2 text-[11px] text-slate-400">{row.date}</p>
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-4">
+          <span className="flex items-center gap-1.5 text-slate-300">
+            <span
+              className="h-2 w-2 rounded-sm"
+              style={{ backgroundColor: metric.color }}
+            />
+            {metric.label}
+          </span>
+          <span className="font-bold text-white">
+            {row.value} {metric.unit}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="flex items-center gap-1.5 text-slate-300">
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: metric.avgColor }}
+            />
+            Media móvil (4 ses.)
+          </span>
+          <span className="font-semibold text-amber-300">
+            {row.movingAvg} {metric.unit}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function EvolutionChart({ sessions = [] }) {
+  const [selectedMetricKey, setSelectedMetricKey] = useState('distance_km');
+  const [rangeLimit, setRangeLimit] = useState(12);
+
+  const selectedMetric = useMemo(
+    () =>
+      EVOLUTION_METRICS.find((m) => m.key === selectedMetricKey) ||
+      EVOLUTION_METRICS[0],
+    [selectedMetricKey]
+  );
+
+  const fullSeries = useMemo(
+    () => buildSessionEvolutionSeries(sessions, selectedMetricKey, 4),
+    [sessions, selectedMetricKey]
+  );
+
+  const visibleSeries = useMemo(() => {
+    if (!rangeLimit || fullSeries.length <= rangeLimit) return fullSeries;
+    return fullSeries.slice(-rangeLimit);
+  }, [fullSeries, rangeLimit]);
+
+  const summary = useMemo(() => {
+    if (!visibleSeries.length) {
+      return { latest: 0, latestAvg: 0, peak: 0 };
+    }
+    const last = visibleSeries[visibleSeries.length - 1];
+    const peak = visibleSeries.reduce((max, item) => Math.max(max, item.value), 0);
+    return {
+      latest: last.value,
+      latestAvg: last.movingAvg,
+      peak,
+    };
+  }, [visibleSeries]);
+
+  return (
+    <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]">
+            <BarChart3 className="h-5 w-5" />
+          </div>
+          <div>
+            <h3 className="text-base font-semibold text-white">
+              Evolución Temporal por Sesión
+            </h3>
+            <p className="text-xs text-slate-400">
+              Barras por sesión y línea de media móvil de las últimas 4 sesiones.
+            </p>
+          </div>
+        </div>
+
+        {/* Selector de ventana */}
+        <div className="inline-flex self-start rounded-xl border border-slate-800 bg-[#0B0F19] p-1">
+          {RANGE_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setRangeLimit(opt.id)}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                rangeLimit === opt.id
+                  ? 'bg-slate-800 text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Selector de métrica */}
+      <div className="mt-4 flex flex-wrap gap-2">
+        {EVOLUTION_METRICS.map((metric) => {
+          const isActive = metric.key === selectedMetricKey;
+          return (
+            <button
+              key={metric.key}
+              type="button"
+              onClick={() => setSelectedMetricKey(metric.key)}
+              className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all ${
+                isActive
+                  ? 'border-[#10B981]/50 bg-[#10B981]/15 text-white shadow-sm'
+                  : 'border-slate-800 bg-[#0B0F19]/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+              }`}
+            >
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: metric.color }}
+              />
+              {metric.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Resumen rápido de la métrica */}
+      <div className="mt-4 grid grid-cols-3 gap-3">
+        <div className="rounded-xl border border-slate-800/80 bg-[#0B0F19]/70 px-3.5 py-2.5">
+          <p className="text-[11px] text-slate-400">Última sesión</p>
+          <p className="mt-0.5 text-lg font-bold text-white">
+            {summary.latest}{' '}
+            <span className="text-xs font-normal text-slate-400">
+              {selectedMetric.unit}
+            </span>
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-800/80 bg-[#0B0F19]/70 px-3.5 py-2.5">
+          <p className="flex items-center gap-1 text-[11px] text-slate-400">
+            <TrendingUp className="h-3 w-3 text-[#F59E0B]" />
+            Media móvil (4)
+          </p>
+          <p className="mt-0.5 text-lg font-bold text-[#F59E0B]">
+            {summary.latestAvg}{' '}
+            <span className="text-xs font-normal text-slate-400">
+              {selectedMetric.unit}
+            </span>
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-800/80 bg-[#0B0F19]/70 px-3.5 py-2.5">
+          <p className="text-[11px] text-slate-400">Pico del tramo</p>
+          <p className="mt-0.5 text-lg font-bold text-[#10B981]">
+            {summary.peak}{' '}
+            <span className="text-xs font-normal text-slate-400">
+              {selectedMetric.unit}
+            </span>
+          </p>
+        </div>
+      </div>
+
+      {/* Gráfica combinada */}
+      <div className="mt-5 h-72 w-full sm:h-80">
+        {visibleSeries.length === 0 ? (
+          <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-slate-800 text-sm text-slate-400">
+            No hay sesiones registradas para mostrar la evolución.
+          </div>
+        ) : (
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart
+              data={visibleSeries}
+              margin={{ top: 12, right: 12, left: -14, bottom: 0 }}
+            >
+              <CartesianGrid
+                strokeDasharray="3 3"
+                stroke="#1E293B"
+                vertical={false}
+              />
+              <XAxis
+                dataKey="shortDate"
+                stroke="#64748B"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+              />
+              <YAxis
+                stroke="#64748B"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                domain={[0, 'auto']}
+              />
+              <Tooltip
+                cursor={{ fill: 'rgba(148, 163, 184, 0.08)' }}
+                content={<CustomTooltip metric={selectedMetric} />}
+              />
+              <Bar
+                dataKey="value"
+                name={selectedMetric.label}
+                fill={selectedMetric.color}
+                fillOpacity={0.78}
+                radius={[6, 6, 0, 0]}
+                maxBarSize={36}
+              />
+              <Line
+                type="monotone"
+                dataKey="movingAvg"
+                name="Media móvil (4 sesiones)"
+                stroke="#F59E0B"
+                strokeWidth={2.75}
+                dot={{ r: 3.5, fill: '#F59E0B', stroke: '#0B0F19', strokeWidth: 1.5 }}
+                activeDot={{ r: 5.5, fill: '#FBBF24', stroke: '#0B0F19', strokeWidth: 2 }}
+              />
+            </ComposedChart>
+          </ResponsiveContainer>
+        )}
+      </div>
+
+      {/* Leyenda manual limpia */}
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-4 text-[11px] text-slate-400">
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            className="h-2.5 w-2.5 rounded-sm"
+            style={{ backgroundColor: selectedMetric.color }}
+          />
+          {selectedMetric.label} por sesión
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-0.5 w-4 rounded-full bg-[#F59E0B]" />
+          Media móvil (últimas 4 sesiones)
+        </span>
+      </div>
+    </section>
+  );
+}

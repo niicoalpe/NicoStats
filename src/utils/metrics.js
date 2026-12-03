@@ -202,6 +202,306 @@ export function getSessionShotSpeedKmh(session = {}) {
 }
 
 /**
+ * Obtiene el tiempo de posesión en segundos soportando distintos nombres de columna.
+ */
+export function getSessionPossessionSeconds(session = {}) {
+  const candidate =
+    session.time_with_ball_seconds ??
+    session.possession_seconds ??
+    session.time_with_ball;
+
+  if (candidate != null && Number.isFinite(Number(candidate))) {
+    return Math.max(0, Number(candidate));
+  }
+  return 0;
+}
+
+/**
+ * Calcula la intensidad de una sesión en metros por minuto (m/min)
+ * a partir de `distance_km` y `duration_minutes`.
+ */
+export function getSessionIntensityMPerMin(session = {}) {
+  const durationMin = Math.max(0, toFiniteNumber(session.duration_minutes ?? session.duration));
+  const distanceKm = Math.max(
+    0,
+    toFiniteNumber(
+      session.distance_km ?? (session.distance_m != null ? session.distance_m / 1000 : 0)
+    )
+  );
+  if (durationMin <= 0 || distanceKm <= 0) return 0;
+  return Math.round(((distanceKm * 1000) / durationMin) * 10) / 10;
+}
+
+/**
+ * Definición de métricas disponibles para la gráfica de evolución temporal.
+ */
+export const EVOLUTION_METRICS = [
+  {
+    key: 'distance_km',
+    label: 'Distancia',
+    unit: 'km',
+    decimals: 2,
+    color: '#10B981',
+    avgColor: '#34D399',
+    getValue: (s) => Math.max(0, toFiniteNumber(s.distance_km)),
+  },
+  {
+    key: 'max_speed_kmh',
+    label: 'Velocidad Máxima',
+    unit: 'km/h',
+    decimals: 1,
+    color: '#F59E0B',
+    avgColor: '#FBBF24',
+    getValue: (s) => Math.max(0, toFiniteNumber(s.max_speed_kmh)),
+  },
+  {
+    key: 'sprints',
+    label: 'Sprints',
+    unit: 'sprints',
+    decimals: 0,
+    color: '#38BDF8',
+    avgColor: '#7DD3FC',
+    getValue: (s) => Math.max(0, Math.round(toFiniteNumber(s.sprints))),
+  },
+  {
+    key: 'intensity_m_min',
+    label: 'Intensidad m/min',
+    unit: 'm/min',
+    decimals: 1,
+    color: '#A855F7',
+    avgColor: '#C084FC',
+    getValue: (s) => getSessionIntensityMPerMin(s),
+  },
+  {
+    key: 'workload_score',
+    label: 'Carga',
+    unit: 'pts',
+    decimals: 1,
+    color: '#10B981',
+    avgColor: '#F59E0B',
+    getValue: (s) => getSessionWorkload(s),
+  },
+];
+
+function formatShortChartDate(rawDate) {
+  if (!rawDate) return '—';
+  const dateStr = String(rawDate).slice(0, 10);
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+    const day = String(parts[2]).padStart(2, '0');
+    const month = MONTH_LABELS_ES[parts[1] - 1] || '';
+    return `${day} ${month}`;
+  }
+  const parsed = new Date(rawDate);
+  if (Number.isNaN(parsed.getTime())) return String(rawDate);
+  return `${String(parsed.getDate()).padStart(2, '0')} ${MONTH_LABELS_ES[parsed.getMonth()] || ''}`;
+}
+
+/**
+ * Construye la serie cronológica por sesión con barras y media móvil de las últimas N sesiones.
+ */
+export function buildSessionEvolutionSeries(
+  sessions = [],
+  metricKey = 'workload_score',
+  windowSize = 4
+) {
+  const metric =
+    EVOLUTION_METRICS.find((m) => m.key === metricKey) || EVOLUTION_METRICS[0];
+  const factor = 10 ** metric.decimals;
+
+  const sorted = [...sessions]
+    .filter((s) => Boolean(s.date || s.played_at || s.created_at))
+    .sort((a, b) =>
+      String(a.date || a.played_at || a.created_at).localeCompare(
+        String(b.date || b.played_at || b.created_at)
+      )
+    );
+
+  const values = [];
+
+  return sorted.map((session, idx) => {
+    const rawVal = metric.getValue(session);
+    const value = Math.round(rawVal * factor) / factor;
+    values.push(value);
+
+    const start = Math.max(0, idx - windowSize + 1);
+    const slice = values.slice(start, idx + 1);
+    const avgRaw = slice.reduce((acc, v) => acc + v, 0) / slice.length;
+    const movingAvg = Math.round(avgRaw * Math.max(10, factor)) / Math.max(10, factor);
+
+    const rawDate = session.date || session.played_at || session.created_at;
+
+    return {
+      id: session.id ?? `session-${idx}`,
+      date: String(rawDate).slice(0, 10),
+      shortDate: formatShortChartDate(rawDate),
+      title: session.title || session.type || 'Sesión',
+      type: session.type || 'Partido',
+      value,
+      movingAvg,
+    };
+  });
+}
+
+function clampRating(val, min = 40, max = 99) {
+  if (!Number.isFinite(val)) return 0;
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
+
+function scaleToRating(value, lowInput, highInput, lowScore = 48, highScore = 99) {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const ratio = (value - lowInput) / (highInput - lowInput);
+  return clampRating(lowScore + ratio * (highScore - lowScore), 35, 99);
+}
+
+/**
+ * Calcula las puntuaciones de la Carta FIFA (0-99) usando las medias de los últimos 30 días.
+ * Usa las columnas reales de `sessions` (`max_speed_kmh`, `distance_km`, `high_intensity_km`,
+ * `sprints`, `shots`, `passes`, `duration_minutes`) y aplica fallbacks limpios si
+ * `max_shot_speed_kmh` o `time_with_ball_seconds` no están presentes aún.
+ */
+export function calculateFifaPlayerRatings(sessions = [], referenceDate = new Date()) {
+  const ref = normalizeDate(referenceDate) || normalizeDate(new Date());
+
+  const recent30d = sessions.filter((s) => {
+    const d = normalizeDate(s.date || s.played_at || s.created_at);
+    if (!d) return false;
+    const diffDays = Math.floor((ref.getTime() - d.getTime()) / MS_PER_DAY);
+    return diffDays >= 0 && diffDays <= 30;
+  });
+
+  const windowFallback = recent30d.length === 0 && sessions.length > 0;
+  const scoped = recent30d.length > 0 ? recent30d : sessions;
+
+  if (scoped.length === 0) {
+    return {
+      overall: 0,
+      ratings: {
+        ritmo: 0,
+        fisico: 0,
+        tiro: 0,
+        pase: 0,
+        posesion: 0,
+      },
+      averages: {
+        maxSpeedKmh: 0,
+        distanceKm: 0,
+        highIntensityKm: 0,
+        sprints: 0,
+        shotSpeedKmh: 0,
+        shots: 0,
+        passes: 0,
+        possessionSeconds: 0,
+      },
+      sessionCount: 0,
+      windowDays: 30,
+      windowFallback: false,
+      fallbacks: {
+        shotSpeedEstimated: false,
+        possessionEstimated: false,
+      },
+    };
+  }
+
+  const count = scoped.length;
+  const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
+
+  const maxSpeeds = scoped.map((s) => Math.max(0, toFiniteNumber(s.max_speed_kmh)));
+  const positiveSpeeds = maxSpeeds.filter((v) => v > 0);
+  const avgMaxSpeedKmh = avg(positiveSpeeds.length ? positiveSpeeds : maxSpeeds);
+
+  const avgDistanceKm = avg(scoped.map((s) => Math.max(0, toFiniteNumber(s.distance_km))));
+  const avgHighIntensityKm = avg(
+    scoped.map((s) => Math.max(0, toFiniteNumber(s.high_intensity_km)))
+  );
+  const avgSprints = avg(scoped.map((s) => Math.max(0, toFiniteNumber(s.sprints))));
+  const avgShots = avg(scoped.map((s) => Math.max(0, toFiniteNumber(s.shots))));
+  const avgPasses = avg(scoped.map((s) => Math.max(0, toFiniteNumber(s.passes))));
+
+  // Velocidad de tiro: usar datos reales si existen, si no fallback limpio
+  const realShotSpeeds = scoped.map((s) => getSessionShotSpeedKmh(s)).filter((v) => v > 0);
+  const shotSpeedEstimated = realShotSpeeds.length === 0;
+  const avgShotSpeedKmh = shotSpeedEstimated
+    ? avgShots > 0 || avgMaxSpeedKmh > 0
+      ? Math.round((64 + Math.min(24, avgMaxSpeedKmh * 0.55) + Math.min(12, avgShots * 1.4)) * 10) / 10
+      : 0
+    : avg(realShotSpeeds);
+
+  // Posesión (segundos con balón): usar datos reales si existen, si no estimación limpia desde pases + tiros
+  const realPossession = scoped
+    .map((s) => getSessionPossessionSeconds(s))
+    .filter((v) => v > 0);
+  const possessionEstimated = realPossession.length === 0;
+  const avgPossessionSeconds = possessionEstimated
+    ? Math.round(avgPasses * 2.6 + avgShots * 2.0)
+    : avg(realPossession);
+
+  // 1. Ritmo (max_speed_kmh: 20 -> 50, 34 -> 99)
+  const ritmo = scaleToRating(avgMaxSpeedKmh, 20, 34, 50, 99);
+
+  // 2. Físico (distance_km + sprints + leve aporte de high_intensity_km)
+  const distScore = scaleToRating(avgDistanceKm, 2.5, 10.5, 48, 99);
+  const sprintScore = scaleToRating(avgSprints, 6, 34, 48, 99);
+  const hiBonus = avgHighIntensityKm > 0 ? Math.min(4, avgHighIntensityKm * 1.8) : 0;
+  const fisico =
+    distScore > 0 || sprintScore > 0
+      ? clampRating(distScore * 0.55 + sprintScore * 0.45 + hiBonus, 40, 99)
+      : 0;
+
+  // 3. Tiro (max_shot_speed_kmh + shots; si no hay velocidad de tiro real, mayor peso a shots)
+  const shotsVolScore = scaleToRating(avgShots, 1, 10, 48, 99);
+  const shotSpeedScore = scaleToRating(avgShotSpeedKmh, 62, 112, 50, 99);
+  const tiro = shotSpeedEstimated
+    ? avgShots > 0
+      ? clampRating(shotsVolScore * 0.72 + shotSpeedScore * 0.28, 40, 95)
+      : 0
+    : clampRating(shotSpeedScore * 0.6 + shotsVolScore * 0.4, 40, 99);
+
+  // 4. Pase (passes: 12 -> 50, 72 -> 99)
+  const pase = scaleToRating(avgPasses, 12, 72, 50, 99);
+
+  // 5. Posesión (time_with_ball_seconds: 40s -> 50, 260s -> 99)
+  const posesion = scaleToRating(avgPossessionSeconds, 40, 260, 50, 99);
+
+  const nonZeroRatings = [ritmo, fisico, tiro, pase, posesion].filter((v) => v > 0);
+  const overall = nonZeroRatings.length
+    ? clampRating(
+        ritmo * 0.22 + fisico * 0.24 + tiro * 0.18 + pase * 0.2 + posesion * 0.16,
+        40,
+        99
+      )
+    : 0;
+
+  return {
+    overall,
+    ratings: {
+      ritmo,
+      fisico,
+      tiro,
+      pase,
+      posesion,
+    },
+    averages: {
+      maxSpeedKmh: Math.round(avgMaxSpeedKmh * 10) / 10,
+      distanceKm: Math.round(avgDistanceKm * 100) / 100,
+      highIntensityKm: Math.round(avgHighIntensityKm * 100) / 100,
+      sprints: Math.round(avgSprints * 10) / 10,
+      shotSpeedKmh: Math.round(avgShotSpeedKmh * 10) / 10,
+      shots: Math.round(avgShots * 10) / 10,
+      passes: Math.round(avgPasses * 10) / 10,
+      possessionSeconds: Math.round(avgPossessionSeconds),
+    },
+    sessionCount: count,
+    windowDays: 30,
+    windowFallback,
+    fallbacks: {
+      shotSpeedEstimated,
+      possessionEstimated,
+    },
+  };
+}
+
+/**
  * Calcula los récords históricos personales a partir del historial de sesiones.
  *
  * @param {Array<Object>} sessions

@@ -1,32 +1,64 @@
 import React, { useMemo } from 'react';
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-} from 'recharts';
-import { Trophy, TrendingUp, BarChart3 } from 'lucide-react';
+import { Trophy } from 'lucide-react';
+import { EvolutionChart } from '../components/EvolutionChart';
+import { PlayerCardFifa } from '../components/PlayerCardFifa';
+import { GoalsManager } from '../components/GoalsManager';
+import { useGoals } from '../hooks/useGoals';
 import {
   calculateMonthlyAverages,
   calculateHistoricalRecords,
 } from '../utils/metrics';
 
-export function Progress({ sessions }) {
+export function Progress({ sessions = [], dataMode = 'supabase' }) {
+  const {
+    allGoals,
+    loading: goalsLoading,
+    error: goalsError,
+    createGoal,
+    updateGoal,
+    toggleGoalActive,
+  } = useGoals(dataMode);
+
   const monthly = useMemo(() => calculateMonthlyAverages(sessions), [sessions]);
   const records = useMemo(() => calculateHistoricalRecords(sessions), [sessions]);
 
   const recordCards = [
-    { label: 'Mayor Workload', value: `${records.maxWorkload.value} pts`, sub: records.maxWorkload.label, accent: 'text-[#10B981]' },
-    { label: 'Mayor Distancia', value: `${records.maxDistanceKm.value} km`, sub: records.maxDistanceKm.label, accent: 'text-white' },
-    { label: 'Velocidad Punta', value: `${records.maxSpeedKmh.value} km/h`, sub: records.maxSpeedKmh.label, accent: 'text-[#F59E0B]' },
-    { label: 'Máx. Sprints', value: `${records.maxSprints.value}`, sub: records.maxSprints.label, accent: 'text-white' },
-    { label: 'Máx. Pases', value: `${records.maxPasses.value}`, sub: records.maxPasses.label, accent: 'text-[#10B981]' },
-    { label: 'Máx. Tiros', value: `${records.maxShots.value}`, sub: records.maxShots.label, accent: 'text-[#F59E0B]' },
+    {
+      label: 'Mayor Workload',
+      value: `${records.maxWorkload.value} pts`,
+      sub: records.maxWorkload.label,
+      accent: 'text-[#10B981]',
+    },
+    {
+      label: 'Mayor Distancia',
+      value: `${records.maxDistanceKm.value} km`,
+      sub: records.maxDistanceKm.label,
+      accent: 'text-white',
+    },
+    {
+      label: 'Velocidad Punta',
+      value: `${records.maxSpeedKmh.value} km/h`,
+      sub: records.maxSpeedKmh.label,
+      accent: 'text-[#F59E0B]',
+    },
+    {
+      label: 'Máx. Sprints',
+      value: `${records.maxSprints.value}`,
+      sub: records.maxSprints.label,
+      accent: 'text-white',
+    },
+    {
+      label: 'Máx. Pases',
+      value: `${records.maxPasses.value}`,
+      sub: records.maxPasses.label,
+      accent: 'text-[#10B981]',
+    },
+    {
+      label: 'Máx. Tiros',
+      value: `${records.maxShots.value}`,
+      sub: records.maxShots.label,
+      accent: 'text-[#F59E0B]',
+    },
   ];
 
   return (
@@ -36,83 +68,26 @@ export function Progress({ sessions }) {
           Progreso
         </h2>
         <p className="text-sm text-slate-400">
-          Evolución de medias mensuales y récords históricos personales.
+          Evolución temporal por sesión, tu carta de jugador de los últimos 30 días y gestión de objetivos.
         </p>
       </div>
 
-      {/* Gráficos mensuales */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5">
-          <div className="mb-4 flex items-center gap-2">
-            <BarChart3 className="h-5 w-5 text-[#10B981]" />
-            <div>
-              <h3 className="text-base font-semibold text-white">
-                Media Mensual de Workload
-              </h3>
-              <p className="text-xs text-slate-400">Carga promedio por sesión</p>
-            </div>
-          </div>
+      {/* 1. Gráfica de evolución temporal con media móvil de 4 sesiones */}
+      <EvolutionChart sessions={sessions} />
 
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={monthly} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" vertical={false} />
-                <XAxis dataKey="label" stroke="#64748B" fontSize={12} tickLine={false} axisLine={false} />
-                <YAxis stroke="#64748B" fontSize={12} tickLine={false} axisLine={false} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#0B0F19',
-                    borderColor: '#334155',
-                    borderRadius: '12px',
-                    fontSize: '12px',
-                    color: '#F1F5F9',
-                  }}
-                />
-                <Bar dataKey="avgWorkload" name="Workload Medio" fill="#10B981" radius={[8, 8, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
+      {/* 2. Carta de Jugador estilo FIFA (últimos 30 días) + descarga PNG */}
+      <PlayerCardFifa sessions={sessions} />
 
-        <div className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5">
-          <div className="mb-4 flex items-center gap-2">
-            <TrendingUp className="h-5 w-5 text-[#F59E0B]" />
-            <div>
-              <h3 className="text-base font-semibold text-white">
-                Velocidad Máxima Media (km/h)
-              </h3>
-              <p className="text-xs text-slate-400">Tendencia mensual de explosividad</p>
-            </div>
-          </div>
-
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={monthly} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" vertical={false} />
-                <XAxis dataKey="label" stroke="#64748B" fontSize={12} tickLine={false} axisLine={false} />
-                <YAxis stroke="#64748B" fontSize={12} tickLine={false} axisLine={false} domain={['auto', 'auto']} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#0B0F19',
-                    borderColor: '#334155',
-                    borderRadius: '12px',
-                    fontSize: '12px',
-                    color: '#F1F5F9',
-                  }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="avgMaxSpeedKmh"
-                  name="Vel. Máx Media"
-                  stroke="#F59E0B"
-                  strokeWidth={2.5}
-                  dot={{ r: 4, fill: '#F59E0B' }}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </div>
+      {/* 3. Gestor de Objetivos (tabla goals) */}
+      <GoalsManager
+        allGoals={allGoals}
+        sessions={sessions}
+        loading={goalsLoading}
+        error={goalsError}
+        onCreateGoal={createGoal}
+        onUpdateGoal={updateGoal}
+        onToggleGoalActive={toggleGoalActive}
+      />
 
       {/* Récords Históricos */}
       <div className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5">
@@ -137,7 +112,7 @@ export function Progress({ sessions }) {
       </div>
 
       {/* Tabla resumen mensual */}
-      <div className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5 overflow-x-auto">
+      <div className="overflow-x-auto rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5">
         <h3 className="mb-4 text-base font-semibold text-white">
           Desglose por Mes
         </h3>
@@ -157,7 +132,9 @@ export function Progress({ sessions }) {
               <tr key={m.month} className="text-slate-300">
                 <td className="py-3 pr-4 font-medium text-white">{m.label}</td>
                 <td className="py-3 pr-4">{m.sessionsCount}</td>
-                <td className="py-3 pr-4 text-[#10B981] font-semibold">{m.avgWorkload} pts</td>
+                <td className="py-3 pr-4 font-semibold text-[#10B981]">
+                  {m.avgWorkload} pts
+                </td>
                 <td className="py-3 pr-4">{m.avgDistanceKm} km</td>
                 <td className="py-3 pr-4">{m.avgSprints}</td>
                 <td className="py-3 text-[#F59E0B]">{m.avgMaxSpeedKmh} km/h</td>

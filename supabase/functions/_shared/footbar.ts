@@ -116,6 +116,8 @@ export interface SessionUpsertPayload {
   high_intensity_km: number;
   sprints: number;
   max_speed_kmh: number;
+  max_shot_speed_kmh: number;
+  time_with_ball_seconds: number;
   passes: number;
   shots: number;
   workload_score: number;
@@ -235,6 +237,8 @@ export function mapFootbarSession(
 
   const sprints = Math.max(0, Math.round(toFiniteNumber(raw.sprint_count)));
   const max_speed_kmh = metersPerSecToKmh(raw.sprint_speed ?? raw.max_speed);
+  const max_shot_speed_kmh = metersPerSecToKmh(raw.shot_speed ?? raw.avg_shot_speed);
+  const time_with_ball_seconds = Math.max(0, Math.round(toFiniteNumber(raw.time_with_ball)));
   const passes = Math.max(0, Math.round(toFiniteNumber(raw.pass_count)));
   const shots = Math.max(0, Math.round(toFiniteNumber(raw.shot_count)));
 
@@ -256,6 +260,8 @@ export function mapFootbarSession(
     high_intensity_km,
     sprints,
     max_speed_kmh,
+    max_shot_speed_kmh,
+    time_with_ball_seconds,
     passes,
     shots,
     workload_score,

@@ -402,12 +402,32 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
 
     // 6. Upsert por footbar_session_id sin sobrescribir opponent, goals, assists, rpe ni notes
-    const { error: upsertError } = await supabase
+    let { error: upsertError } = await supabase
       .from('sessions')
       .upsert(upsertRows, {
         onConflict: 'footbar_session_id',
         ignoreDuplicates: false,
       });
+
+    // Fallback seguro si las columnas opcionales (max_shot_speed_kmh / time_with_ball_seconds) aún no existen en Supabase
+    if (
+      upsertError &&
+      /max_shot_speed_kmh|time_with_ball_seconds|schema cache/i.test(upsertError.message || '')
+    ) {
+      console.warn(
+        '[footbar-sync] Columnas opcionales no encontradas en sessions; reintentando sin max_shot_speed_kmh/time_with_ball_seconds.',
+      );
+      const fallbackRows = upsertRows.map(
+        ({ max_shot_speed_kmh: _shotSpeed, time_with_ball_seconds: _twb, ...core }) => core,
+      );
+      const retry = await supabase
+        .from('sessions')
+        .upsert(fallbackRows, {
+          onConflict: 'footbar_session_id',
+          ignoreDuplicates: false,
+        });
+      upsertError = retry.error;
+    }
 
     if (upsertError) {
       console.error('[footbar-sync] Error en upsert de sessions:', upsertError);
