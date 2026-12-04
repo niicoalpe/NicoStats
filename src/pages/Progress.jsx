@@ -1,5 +1,11 @@
-import React, { useMemo } from 'react';
-import { Trophy } from 'lucide-react';
+import React, { useMemo, useState, useCallback } from 'react';
+import {
+  Trophy,
+  RefreshCw,
+  Loader2,
+  AlertTriangle,
+  CheckCircle2,
+} from 'lucide-react';
 import { EvolutionChart } from '../components/EvolutionChart';
 import { PlayerCardFifa } from '../components/PlayerCardFifa';
 import { GoalsManager } from '../components/GoalsManager';
@@ -9,6 +15,9 @@ import {
   calculateMonthlyAverages,
   calculateHistoricalRecords,
   getEffectiveSessions,
+  getSessionHalvesComparison,
+  hasRawFiveMinData,
+  isMatchSession,
 } from '../utils/metrics';
 
 export function Progress({
@@ -16,7 +25,12 @@ export function Progress({
   dataMode = 'supabase',
   metricsMode = 'real',
   onChangeMetricsMode,
+  onAnalyzeSession,
 }) {
+  const [batchReanalyzing, setBatchReanalyzing] = useState(false);
+  const [batchProgress, setBatchProgress] = useState({ current: 0, total: 0 });
+  const [batchNotice, setBatchNotice] = useState(null);
+
   const {
     allGoals,
     loading: goalsLoading,
@@ -41,12 +55,14 @@ export function Progress({
   );
 
   const halvesSummary = useMemo(() => {
-    const matches = sessions.filter(
-      (s) =>
-        s?.ai_analysis?.halves_comparison?.first_half &&
-        s?.ai_analysis?.halves_comparison?.second_half
-    );
-    if (matches.length === 0) return null;
+    const resolvedMatches = [];
+    for (const s of sessions) {
+      const hc = getSessionHalvesComparison(s);
+      if (hc?.first_half && hc?.second_half) {
+        resolvedMatches.push(hc);
+      }
+    }
+    if (resolvedMatches.length === 0) return null;
 
     const sum = {
       firstDur: 0,
@@ -59,10 +75,11 @@ export function Progress({
       secondInt: 0,
       secondSprints: 0,
       secondBalls: 0,
+      pacePctSum: 0,
     };
 
-    for (const m of matches) {
-      const { first_half: f, second_half: s } = m.ai_analysis.halves_comparison;
+    for (const hc of resolvedMatches) {
+      const { first_half: f, second_half: s, diff } = hc;
       sum.firstDur += Number(f.duration_minutes) || 0;
       sum.firstDist += Number(f.distance_km) || 0;
       sum.firstInt += Number(f.intensity_m_min) || 0;
@@ -74,33 +91,120 @@ export function Progress({
       sum.secondInt += Number(s.intensity_m_min) || 0;
       sum.secondSprints += Number(s.sprints) || 0;
       sum.secondBalls += Number(s.balls_played) || 0;
+
+      const matchPacePct =
+        diff?.pace_change_pct != null && Number.isFinite(Number(diff.pace_change_pct))
+          ? Number(diff.pace_change_pct)
+          : Number(f.intensity_m_min) > 0
+            ? ((Number(s.intensity_m_min) - Number(f.intensity_m_min)) /
+                Number(f.intensity_m_min)) *
+              100
+            : 0;
+      sum.pacePctSum += matchPacePct;
     }
 
-    const n = matches.length;
-    const firstIntAvg = sum.firstInt / n;
-    const secondIntAvg = sum.secondInt / n;
-    const intensityPct =
-      firstIntAvg > 0 ? ((secondIntAvg - firstIntAvg) / firstIntAvg) * 100 : 0;
+    const n = resolvedMatches.length;
+    const first = {
+      duration_minutes: Math.round(sum.firstDur / n),
+      distance_km: Math.round((sum.firstDist / n) * 100) / 100,
+      intensity_m_min: Math.round((sum.firstInt / n) * 10) / 10,
+      sprints: Math.round((sum.firstSprints / n) * 10) / 10,
+      balls_played: Math.round((sum.firstBalls / n) * 10) / 10,
+    };
+    const second = {
+      duration_minutes: Math.round(sum.secondDur / n),
+      distance_km: Math.round((sum.secondDist / n) * 100) / 100,
+      intensity_m_min: Math.round((sum.secondInt / n) * 10) / 10,
+      sprints: Math.round((sum.secondSprints / n) * 10) / 10,
+      balls_played: Math.round((sum.secondBalls / n) * 10) / 10,
+    };
+
+    const avgPaceChangePct = Math.round((sum.pacePctSum / n) * 10) / 10;
 
     return {
       count: n,
-      first: {
-        duration_minutes: Math.round(sum.firstDur / n),
-        distance_km: Math.round((sum.firstDist / n) * 100) / 100,
-        intensity_m_min: Math.round(firstIntAvg * 10) / 10,
-        sprints: Math.round((sum.firstSprints / n) * 10) / 10,
-        balls_played: Math.round((sum.firstBalls / n) * 10) / 10,
+      first,
+      second,
+      diff: {
+        distance_km: Math.round((second.distance_km - first.distance_km) * 100) / 100,
+        intensity_m_min:
+          Math.round((second.intensity_m_min - first.intensity_m_min) * 10) / 10,
+        sprints: Math.round((second.sprints - first.sprints) * 10) / 10,
+        balls_played:
+          Math.round((second.balls_played - first.balls_played) * 10) / 10,
       },
-      second: {
-        duration_minutes: Math.round(sum.secondDur / n),
-        distance_km: Math.round((sum.secondDist / n) * 100) / 100,
-        intensity_m_min: Math.round(secondIntAvg * 10) / 10,
-        sprints: Math.round((sum.secondSprints / n) * 10) / 10,
-        balls_played: Math.round((sum.secondBalls / n) * 10) / 10,
-      },
-      intensityPct: Math.round(intensityPct * 10) / 10,
+      intensityPct: avgPaceChangePct,
     };
   }, [sessions]);
+
+  const pendingMatchesForHalves = useMemo(() => {
+    return [...sessions]
+      .filter((s) => {
+        if (!s?.id || !isMatchSession(s)) return false;
+        if (getSessionHalvesComparison(s)) return false;
+        const hasRaw =
+          hasRawFiveMinData(s) ||
+          (s.raw_json &&
+            typeof s.raw_json === 'object' &&
+            Object.keys(s.raw_json).length > 0);
+        return Boolean(hasRaw);
+      })
+      .sort((a, b) =>
+        String(b.date || b.created_at || '').localeCompare(
+          String(a.date || a.created_at || '')
+        )
+      );
+  }, [sessions]);
+
+  const handleBatchReanalyzeMatches = useCallback(async () => {
+    if (
+      batchReanalyzing ||
+      typeof onAnalyzeSession !== 'function' ||
+      pendingMatchesForHalves.length === 0
+    ) {
+      return;
+    }
+
+    const targets = pendingMatchesForHalves.slice(0, 8);
+    setBatchReanalyzing(true);
+    setBatchNotice(null);
+    setBatchProgress({ current: 0, total: targets.length });
+
+    let succeeded = 0;
+    let lastError = null;
+
+    for (let i = 0; i < targets.length; i++) {
+      setBatchProgress({ current: i + 1, total: targets.length });
+      try {
+        await onAnalyzeSession(targets[i].id);
+        succeeded += 1;
+      } catch (err) {
+        lastError =
+          err instanceof Error
+            ? err.message
+            : 'No se pudo re-analizar alguno de los partidos.';
+      }
+    }
+
+    setBatchReanalyzing(false);
+    setBatchProgress({ current: 0, total: 0 });
+
+    if (succeeded > 0) {
+      setBatchNotice({
+        type: 'success',
+        message: `Se ${
+          succeeded === 1
+            ? 're-analizó 1 partido'
+            : `re-analizaron ${succeeded} partidos`
+        } correctamente.${lastError ? ` Algunos fallaron: ${lastError}` : ''}`,
+      });
+    } else if (lastError) {
+      setBatchNotice({
+        type: 'error',
+        message: lastError,
+      });
+    }
+  }, [batchReanalyzing, onAnalyzeSession, pendingMatchesForHalves]);
 
   const recordCards = [
     {
@@ -164,7 +268,7 @@ export function Progress({
 
       {/* Rendimiento acumulado 1.ª vs 2.ª Parte */}
       <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="text-base font-semibold text-white">
               Rendimiento 1.ª vs 2.ª Parte
@@ -173,74 +277,194 @@ export function Progress({
               Media acumulada por parte en partidos con desglose IA para medir tu aguante físico en la temporada.
             </p>
           </div>
-          {halvesSummary && (
-            <div className="flex items-center gap-2">
-              <span className="rounded-md border border-slate-700 bg-[#0B0F19]/80 px-2 py-0.5 text-[11px] text-slate-300">
-                {halvesSummary.count}{' '}
-                {halvesSummary.count === 1 ? 'partido' : 'partidos'}
-              </span>
-              <span
-                className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
-                  halvesSummary.intensityPct >= 0
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                    : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-                }`}
-              >
-                {halvesSummary.intensityPct > 0 ? '+' : ''}
-                {halvesSummary.intensityPct.toFixed(1)}% ritmo 2.ª vs 1.ª
-              </span>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {halvesSummary && (
+              <>
+                <span className="rounded-md border border-slate-700 bg-[#0B0F19]/80 px-2.5 py-1 text-[11px] font-medium text-slate-300">
+                  Media de {halvesSummary.count}{' '}
+                  {halvesSummary.count === 1 ? 'partido' : 'partidos'}
+                </span>
+                <span
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+                    halvesSummary.intensityPct >= 0
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                      : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                  }`}
+                >
+                  {halvesSummary.intensityPct >= 0 ? 'Aguante' : 'Caída'} 2.ª parte:{' '}
+                  {halvesSummary.intensityPct > 0 ? '+' : ''}
+                  {halvesSummary.intensityPct.toFixed(1)}%
+                </span>
+              </>
+            )}
+
+            {pendingMatchesForHalves.length > 0 &&
+              typeof onAnalyzeSession === 'function' && (
+                <button
+                  type="button"
+                  onClick={handleBatchReanalyzeMatches}
+                  disabled={batchReanalyzing}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer"
+                >
+                  {batchReanalyzing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {batchReanalyzing
+                      ? `Re-analizando (${batchProgress.current}/${batchProgress.total})...`
+                      : `Re-analizar partidos (${pendingMatchesForHalves.length})`}
+                  </span>
+                </button>
+              )}
+          </div>
         </div>
+
+        {batchNotice && (
+          <div
+            className={`mt-3 flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs ${
+              batchNotice.type === 'success'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+            }`}
+          >
+            {batchNotice.type === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            ) : (
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            )}
+            <span>{batchNotice.message}</span>
+          </div>
+        )}
 
         {halvesSummary ? (
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {[
-              { label: 'Media 1.ª Parte', data: halvesSummary.first },
-              { label: 'Media 2.ª Parte', data: halvesSummary.second },
-            ].map((half) => (
-              <div
-                key={half.label}
-                className="rounded-xl border border-emerald-500/20 bg-[#0B0F19]/75 p-3.5"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-emerald-300">
-                    {half.label}
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    {half.data.duration_minutes} min medios
-                  </span>
+            {/* Media 1.ª Parte */}
+            <div className="rounded-xl border border-emerald-500/20 bg-[#0B0F19]/75 p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-emerald-300">
+                  Media 1.ª Parte
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  {halvesSummary.first.duration_minutes} min medios
+                </span>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
+                <div>
+                  <p className="text-[10px] text-slate-400">Distancia</p>
+                  <p className="mt-0.5 font-bold text-white">
+                    {halvesSummary.first.distance_km.toFixed(2)} km
+                  </p>
                 </div>
-                <div className="mt-2.5 grid grid-cols-4 gap-2 text-xs">
-                  <div>
-                    <p className="text-[10px] text-slate-400">Distancia</p>
-                    <p className="font-bold text-white">
-                      {half.data.distance_km.toFixed(2)} km
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] text-slate-400">Ritmo</p>
-                    <p className="font-bold text-emerald-300">
-                      {half.data.intensity_m_min.toFixed(1)} m/min
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] text-slate-400">Sprints</p>
-                    <p className="font-bold text-white">{half.data.sprints}</p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] text-slate-400">Balones</p>
-                    <p className="font-bold text-white">
-                      {half.data.balls_played}
-                    </p>
-                  </div>
+                <div>
+                  <p className="text-[10px] text-slate-400">Ritmo</p>
+                  <p className="mt-0.5 font-bold text-emerald-300">
+                    {halvesSummary.first.intensity_m_min.toFixed(1)} m/min
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-400">Sprints</p>
+                  <p className="mt-0.5 font-bold text-white">
+                    {halvesSummary.first.sprints}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-400">Balones</p>
+                  <p className="mt-0.5 font-bold text-white">
+                    {halvesSummary.first.balls_played}
+                  </p>
                 </div>
               </div>
-            ))}
+            </div>
+
+            {/* Media 2.ª Parte con diferenciales respecto a 1.ª */}
+            <div className="rounded-xl border border-emerald-500/20 bg-[#0B0F19]/75 p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-emerald-300">
+                  Media 2.ª Parte
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  {halvesSummary.second.duration_minutes} min medios
+                </span>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
+                <div>
+                  <p className="text-[10px] text-slate-400">Distancia</p>
+                  <p className="mt-0.5 font-bold text-white">
+                    {halvesSummary.second.distance_km.toFixed(2)} km
+                  </p>
+                  <span
+                    className={`mt-1 inline-block text-[10px] font-semibold ${
+                      halvesSummary.diff.distance_km >= 0
+                        ? 'text-emerald-400'
+                        : 'text-rose-400'
+                    }`}
+                  >
+                    {halvesSummary.diff.distance_km > 0 ? '+' : ''}
+                    {halvesSummary.diff.distance_km.toFixed(2)} km
+                  </span>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-400">Ritmo</p>
+                  <p className="mt-0.5 font-bold text-emerald-300">
+                    {halvesSummary.second.intensity_m_min.toFixed(1)} m/min
+                  </p>
+                  <span
+                    className={`mt-1 inline-block text-[10px] font-semibold ${
+                      halvesSummary.diff.intensity_m_min >= 0
+                        ? 'text-emerald-400'
+                        : 'text-rose-400'
+                    }`}
+                  >
+                    {halvesSummary.diff.intensity_m_min > 0 ? '+' : ''}
+                    {halvesSummary.diff.intensity_m_min.toFixed(1)} m/min
+                  </span>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-400">Sprints</p>
+                  <p className="mt-0.5 font-bold text-white">
+                    {halvesSummary.second.sprints}
+                  </p>
+                  <span
+                    className={`mt-1 inline-block text-[10px] font-semibold ${
+                      halvesSummary.diff.sprints >= 0
+                        ? 'text-emerald-400'
+                        : 'text-rose-400'
+                    }`}
+                  >
+                    {halvesSummary.diff.sprints > 0 ? '+' : ''}
+                    {halvesSummary.diff.sprints.toFixed(1)}
+                  </span>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-400">Balones</p>
+                  <p className="mt-0.5 font-bold text-white">
+                    {halvesSummary.second.balls_played}
+                  </p>
+                  <span
+                    className={`mt-1 inline-block text-[10px] font-semibold ${
+                      halvesSummary.diff.balls_played >= 0
+                        ? 'text-emerald-400'
+                        : 'text-rose-400'
+                    }`}
+                  >
+                    {halvesSummary.diff.balls_played > 0 ? '+' : ''}
+                    {halvesSummary.diff.balls_played.toFixed(1)}
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
         ) : (
           <p className="mt-3 text-xs text-slate-400">
-            Aún no hay partidos con comparativa de 1.ª vs 2.ª parte. Analiza o re-analiza un partido con bloques de 5 minutos para ver aquí tu tendencia.
+            {pendingMatchesForHalves.length > 0
+              ? `Tienes ${pendingMatchesForHalves.length} ${
+                  pendingMatchesForHalves.length === 1
+                    ? 'partido reciente con datos de sensor'
+                    : 'partidos recientes con datos de sensor'
+                } sin desglose de 1.ª y 2.ª parte. Pulsa «Re-analizar partidos» arriba para generar la comparativa automáticamente.`
+              : 'Aún no hay partidos con comparativa de 1.ª vs 2.ª parte. Analiza o re-analiza un partido con bloques de 5 minutos para ver aquí tu tendencia.'}
           </p>
         )}
       </section>

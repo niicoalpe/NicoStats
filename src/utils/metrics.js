@@ -1550,3 +1550,149 @@ export function calculateMonthlyAverages(sessions = []) {
       };
     });
 }
+
+function isFirstHalfLabel(label) {
+  const lower = String(label || '').toLowerCase();
+  if (/2\.?ª?|segunda|\b2a\b|2\.?º?\s*tiempo/.test(lower)) return false;
+  return /1\.?ª|\b1a\b|primera|1er\s*tiempo|1º\s*tiempo/.test(lower);
+}
+
+function isSecondHalfLabel(label) {
+  const lower = String(label || '').toLowerCase();
+  return /2\.?ª|\b2a\b|segunda|2\.?º?\s*tiempo|2do\s*tiempo/.test(lower);
+}
+
+/**
+ * Resuelve la comparativa de 1.ª vs 2.ª parte desde `session.ai_analysis.halves_comparison`
+ * o, si falta, la deriva automáticamente desde `session.ai_analysis.detected_phases` cuando tienen `stats`.
+ */
+export function getSessionHalvesComparison(session) {
+  const ai = session?.ai_analysis;
+  if (!ai || typeof ai !== 'object') return null;
+
+  const phases = Array.isArray(ai.detected_phases) ? ai.detected_phases : [];
+  const firstPhase = phases.find((p) => isFirstHalfLabel(p?.phase));
+  const secondPhase = phases.find((p) => isSecondHalfLabel(p?.phase));
+
+  const buildFromTwo = (fRaw, sRaw, existingDiff = null) => {
+    if (!fRaw || !sRaw) return null;
+    const fDur = toFiniteNumber(fRaw.duration_minutes, 0);
+    const sDur = toFiniteNumber(sRaw.duration_minutes, 0);
+    if (fDur <= 0 || sDur <= 0) return null;
+
+    const first_half = {
+      time_range:
+        (typeof fRaw.time_range === 'string' && fRaw.time_range.trim()) ||
+        (typeof firstPhase?.time_range === 'string' && firstPhase.time_range.trim()) ||
+        '—',
+      duration_minutes: Math.round(fDur),
+      distance_km: Math.round(toFiniteNumber(fRaw.distance_km, 0) * 100) / 100,
+      intensity_m_min: Math.round(toFiniteNumber(fRaw.intensity_m_min, 0) * 10) / 10,
+      sprints: Math.round(toFiniteNumber(fRaw.sprints, 0)),
+      balls_played: Math.round(toFiniteNumber(fRaw.balls_played, 0)),
+      summary:
+        (typeof fRaw.summary === 'string' && fRaw.summary.trim()) ||
+        (typeof firstPhase?.summary === 'string' && firstPhase.summary.trim()) ||
+        '',
+    };
+
+    const second_half = {
+      time_range:
+        (typeof sRaw.time_range === 'string' && sRaw.time_range.trim()) ||
+        (typeof secondPhase?.time_range === 'string' && secondPhase.time_range.trim()) ||
+        '—',
+      duration_minutes: Math.round(sDur),
+      distance_km: Math.round(toFiniteNumber(sRaw.distance_km, 0) * 100) / 100,
+      intensity_m_min: Math.round(toFiniteNumber(sRaw.intensity_m_min, 0) * 10) / 10,
+      sprints: Math.round(toFiniteNumber(sRaw.sprints, 0)),
+      balls_played: Math.round(toFiniteNumber(sRaw.balls_played, 0)),
+      summary:
+        (typeof sRaw.summary === 'string' && sRaw.summary.trim()) ||
+        (typeof secondPhase?.summary === 'string' && secondPhase.summary.trim()) ||
+        '',
+    };
+
+    const computedPacePct =
+      first_half.intensity_m_min > 0
+        ? Math.round(
+            ((second_half.intensity_m_min - first_half.intensity_m_min) /
+              first_half.intensity_m_min) *
+              1000
+          ) / 10
+        : 0;
+
+    const paceChangePct =
+      existingDiff?.pace_change_pct != null && Number.isFinite(Number(existingDiff.pace_change_pct))
+        ? Number(existingDiff.pace_change_pct)
+        : existingDiff?.intensity_pct != null && Number.isFinite(Number(existingDiff.intensity_pct))
+          ? Number(existingDiff.intensity_pct)
+          : computedPacePct;
+
+    const diff = {
+      duration_minutes:
+        existingDiff?.duration_minutes != null && Number.isFinite(Number(existingDiff.duration_minutes))
+          ? Number(existingDiff.duration_minutes)
+          : second_half.duration_minutes - first_half.duration_minutes,
+      distance_km:
+        existingDiff?.distance_km != null && Number.isFinite(Number(existingDiff.distance_km))
+          ? Number(existingDiff.distance_km)
+          : Math.round((second_half.distance_km - first_half.distance_km) * 100) / 100,
+      intensity_m_min:
+        existingDiff?.intensity_m_min != null && Number.isFinite(Number(existingDiff.intensity_m_min))
+          ? Number(existingDiff.intensity_m_min)
+          : Math.round((second_half.intensity_m_min - first_half.intensity_m_min) * 10) / 10,
+      sprints:
+        existingDiff?.sprints != null && Number.isFinite(Number(existingDiff.sprints))
+          ? Number(existingDiff.sprints)
+          : second_half.sprints - first_half.sprints,
+      balls_played:
+        existingDiff?.balls_played != null && Number.isFinite(Number(existingDiff.balls_played))
+          ? Number(existingDiff.balls_played)
+          : second_half.balls_played - first_half.balls_played,
+      pace_change_pct: paceChangePct,
+      intensity_pct: paceChangePct,
+    };
+
+    return { first_half, second_half, diff };
+  };
+
+  if (ai.halves_comparison?.first_half && ai.halves_comparison?.second_half) {
+    const resolved = buildFromTwo(
+      ai.halves_comparison.first_half,
+      ai.halves_comparison.second_half,
+      ai.halves_comparison.diff
+    );
+    if (resolved) return resolved;
+  }
+
+  if (firstPhase?.stats && secondPhase?.stats) {
+    return buildFromTwo(
+      {
+        ...firstPhase.stats,
+        time_range: firstPhase.time_range,
+        summary: firstPhase.summary,
+      },
+      {
+        ...secondPhase.stats,
+        time_range: secondPhase.time_range,
+        summary: secondPhase.summary,
+      }
+    );
+  }
+
+  return null;
+}
+
+/**
+ * Comprueba si una sesión dispone de `raw_json` con series de 5 minutos útiles para re-analizar.
+ */
+export function hasRawFiveMinData(session) {
+  const raw = session?.raw_json;
+  if (!raw || typeof raw !== 'object') return false;
+  const series = raw.distance_5min ?? raw.sprints_count_5min ?? raw.balls_played_5min;
+  if (!series) return false;
+  if (Array.isArray(series)) return series.length > 0;
+  if (typeof series === 'string') return series.trim().length > 2;
+  if (typeof series === 'object') return Object.keys(series).length > 0;
+  return false;
+}

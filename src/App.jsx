@@ -69,6 +69,7 @@ export default function App() {
                 dataMode={dataMode}
                 metricsMode={metricsMode}
                 onChangeMetricsMode={setMetricsMode}
+                onAnalyzeSession={analyzeSession}
               />
             }
           />

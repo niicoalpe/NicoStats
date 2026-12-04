@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { useMemo, useState, useCallback, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
@@ -7,6 +7,8 @@ import {
   Brain,
   Calendar,
   CheckCircle2,
+  Clock,
+  Compass,
   Crosshair,
   Flame,
   Gauge,
@@ -46,8 +48,12 @@ import {
   calculateACWR,
   calculateHistoricalRecords,
   calculateMonthComparison,
+  getEffectiveSession,
   getEffectiveSessions,
+  getSessionHalvesComparison,
+  getSessionIntensityMPerMin,
   getSessionWorkload,
+  isMatchSession,
   resolveSessionOpponent,
 } from '../utils/metrics';
 
@@ -156,6 +162,7 @@ export function Dashboard({
   const [syncNotice, setSyncNotice] = useState(null);
   const [analyzingLatest, setAnalyzingLatest] = useState(false);
   const [analyzeError, setAnalyzeError] = useState(null);
+  const [aiViewPreference, setAiViewPreference] = useState(null);
 
   const {
     goals: rawGoals,
@@ -177,6 +184,20 @@ export function Dashboard({
       )
     )[0];
   }, [sessions]);
+
+  const effectiveLatestSession = useMemo(
+    () => (latestSession ? getEffectiveSession(latestSession, metricsMode) : null),
+    [latestSession, metricsMode]
+  );
+
+  const latestHalves = useMemo(
+    () => (latestSession ? getSessionHalvesComparison(latestSession) : null),
+    [latestSession]
+  );
+
+  useEffect(() => {
+    setAiViewPreference(null);
+  }, [latestSession?.id]);
 
   const acwr = useMemo(
     () => calculateACWR(effectiveSessions),
@@ -533,10 +554,90 @@ export function Dashboard({
         const ai = latestSession.ai_analysis || null;
         const opponentLabel = resolveSessionOpponent(latestSession);
         const missingRpe = latestSession.rpe == null || Number(latestSession.rpe) < 1;
+        const isMatch = isMatchSession(latestSession);
+        const activeAiView =
+          aiViewPreference ?? (isMatch && latestHalves ? 'halves' : 'full');
+
+        const formatSignedDiff = (val, decimals = 0, suffix = '') => {
+          const n = Number(val);
+          if (!Number.isFinite(n) || Math.abs(n) < 10 ** -(decimals + 1)) {
+            return `0${suffix ? ` ${suffix}` : ''}`;
+          }
+          const sign = n > 0 ? '+' : '';
+          return `${sign}${n.toFixed(decimals)}${suffix ? ` ${suffix}` : ''}`;
+        };
+
+        const diffPillClass = (val) => {
+          const n = Number(val);
+          if (!Number.isFinite(n) || Math.abs(n) < 0.001) {
+            return 'bg-slate-800/90 text-slate-400 border-slate-700/80';
+          }
+          return n > 0
+            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+            : 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+        };
+
+        const fullStatsTarget = effectiveLatestSession || latestSession;
+        const fullPaceMMin =
+          metricsMode === 'real' && ai?.real_metrics?.intensity_m_min != null
+            ? Number(ai.real_metrics.intensity_m_min)
+            : getSessionIntensityMPerMin(fullStatsTarget);
+        const fullWorkload = getSessionWorkload(latestSession);
+        const fullGoals = Math.max(0, Number(latestSession.goals ?? 0));
+        const fullAssists = Math.max(0, Number(latestSession.assists ?? 0));
+
+        const fullMatchStats = [
+          {
+            label: 'Tiempo jugado',
+            value: `${Math.round(Number(fullStatsTarget.duration_minutes ?? 0))} min`,
+            accent: 'text-emerald-300',
+          },
+          {
+            label: 'Distancia',
+            value: `${Number(fullStatsTarget.distance_km ?? 0).toFixed(2)} km`,
+            accent: 'text-white',
+          },
+          {
+            label: 'Ritmo',
+            value: `${Number(fullPaceMMin || 0).toFixed(1)} m/min`,
+            accent: 'text-emerald-300',
+          },
+          {
+            label: 'Vel. punta',
+            value: `${Number(latestSession.max_speed_kmh ?? 0).toFixed(1)} km/h`,
+            accent: 'text-amber-300',
+          },
+          {
+            label: 'Sprints',
+            value: String(Math.round(Number(fullStatsTarget.sprints ?? 0))),
+            accent: 'text-purple-300',
+          },
+          {
+            label: 'Pases',
+            value: String(Math.round(Number(latestSession.passes ?? 0))),
+            accent: 'text-sky-300',
+          },
+          {
+            label: 'Tiros',
+            value: String(Math.round(Number(latestSession.shots ?? 0))),
+            accent: 'text-amber-300',
+          },
+          {
+            label: 'Goles / Asist.',
+            value: `${fullGoals}G · ${fullAssists}A`,
+            accent: 'text-emerald-300',
+          },
+          {
+            label: 'Carga',
+            value: `${fullWorkload} pts`,
+            accent: 'text-white',
+          },
+        ];
 
         return (
           <section className="rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-[#131A2A] via-[#131A2A] to-emerald-950/20 p-5 sm:p-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            {/* Cabecera con selector de vista + botón de re-analizar */}
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-400">
@@ -574,27 +675,65 @@ export function Dashboard({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {ai?.real_metrics && (
-                  <span className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-300">
-                    Juego real: {ai.real_metrics.duration_minutes} min ·{' '}
-                    {Number(ai.real_metrics.distance_km).toFixed(2)} km ·{' '}
-                    {Number(ai.real_metrics.intensity_m_min).toFixed(1)} m/min
-                  </span>
+                {ai && (
+                  <div
+                    role="tablist"
+                    aria-label="Modo de vista del análisis IA"
+                    className="inline-flex items-center rounded-xl border border-slate-700/80 bg-[#0B0F19]/90 p-1 text-xs"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeAiView === 'halves'}
+                      onClick={() => setAiViewPreference('halves')}
+                      className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
+                        activeAiView === 'halves'
+                          ? 'bg-emerald-500 text-[#0B0F19] shadow-sm'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Por partes (1.ª y 2.ª)
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeAiView === 'full'}
+                      onClick={() => setAiViewPreference('full')}
+                      className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
+                        activeAiView === 'full'
+                          ? 'bg-emerald-500 text-[#0B0F19] shadow-sm'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Partido completo
+                    </button>
+                  </div>
                 )}
-                {!ai && typeof onAnalyzeSession === 'function' && (
+
+                {typeof onAnalyzeSession === 'function' && (
                   <button
                     type="button"
                     onClick={handleAnalyzeLatest}
                     disabled={analyzingLatest}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-[#0B0F19] transition hover:bg-emerald-400 disabled:opacity-60 cursor-pointer"
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition disabled:opacity-60 cursor-pointer ${
+                      ai
+                        ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                        : 'bg-emerald-500 text-[#0B0F19] hover:bg-emerald-400'
+                    }`}
                   >
                     {analyzingLatest ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : ai ? (
+                      <RefreshCw className="h-3.5 w-3.5" />
                     ) : (
                       <Sparkles className="h-3.5 w-3.5" />
                     )}
                     <span>
-                      {analyzingLatest ? 'Analizando...' : 'Analizar con IA'}
+                      {analyzingLatest
+                        ? 'Analizando...'
+                        : ai
+                          ? 'Re-analizar'
+                          : 'Analizar con IA'}
                     </span>
                   </button>
                 )}
@@ -610,7 +749,251 @@ export function Dashboard({
 
             {ai ? (
               <div className="mt-4 space-y-4">
-                {/* Headline + Real Match Summary */}
+                {/* VISTA 1: Por partes (1.ª y 2.ª) */}
+                {activeAiView === 'halves' ? (
+                  latestHalves ? (
+                    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                      {/* Tarjeta 1.ª Parte */}
+                      <div className="flex flex-col justify-between rounded-2xl border border-emerald-500/25 bg-[#0B0F19]/85 p-4 sm:p-5">
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+                            <div className="flex items-center gap-2">
+                              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-500/15 text-xs font-bold text-emerald-300 border border-emerald-500/30">
+                                1.ª
+                              </span>
+                              <h4 className="text-sm font-bold text-white">
+                                1.ª Parte
+                              </h4>
+                            </div>
+                            <span className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#131A2A] px-2.5 py-1 text-[11px] font-medium text-slate-300">
+                              <Clock className="h-3 w-3 text-emerald-400" />
+                              {latestHalves.first_half.time_range || '—'}
+                            </span>
+                          </div>
+
+                          <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                              <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                                Tiempo
+                              </p>
+                              <p className="mt-1 text-sm font-bold text-white">
+                                {latestHalves.first_half.duration_minutes} min
+                              </p>
+                            </div>
+                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                              <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                                Distancia
+                              </p>
+                              <p className="mt-1 text-sm font-bold text-white">
+                                {latestHalves.first_half.distance_km.toFixed(2)} km
+                              </p>
+                            </div>
+                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                              <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                                Ritmo
+                              </p>
+                              <p className="mt-1 text-sm font-bold text-emerald-300">
+                                {latestHalves.first_half.intensity_m_min.toFixed(1)}{' '}
+                                <span className="text-[10px] font-medium text-slate-400">
+                                  m/min
+                                </span>
+                              </p>
+                            </div>
+                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                              <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                                Sprints
+                              </p>
+                              <p className="mt-1 text-sm font-bold text-white">
+                                {latestHalves.first_half.sprints}
+                              </p>
+                            </div>
+                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 col-span-2 sm:col-span-1">
+                              <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                                Balones
+                              </p>
+                              <p className="mt-1 text-sm font-bold text-white">
+                                {latestHalves.first_half.balls_played}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        {latestHalves.first_half.summary && (
+                          <div className="mt-3.5 rounded-xl border border-slate-800/90 bg-[#131A2A]/70 px-3.5 py-2.5 text-xs leading-relaxed text-slate-300">
+                            {latestHalves.first_half.summary}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Tarjeta 2.ª Parte con badges +/- respecto a la 1.ª */}
+                      <div className="flex flex-col justify-between rounded-2xl border border-emerald-500/25 bg-[#0B0F19]/85 p-4 sm:p-5">
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-500/15 text-xs font-bold text-emerald-300 border border-emerald-500/30">
+                                2.ª
+                              </span>
+                              <h4 className="text-sm font-bold text-white">
+                                2.ª Parte
+                              </h4>
+                              <span
+                                className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${diffPillClass(
+                                  latestHalves.diff.pace_change_pct
+                                )}`}
+                              >
+                                {formatSignedDiff(
+                                  latestHalves.diff.pace_change_pct,
+                                  1,
+                                  '%'
+                                )}{' '}
+                                ritmo
+                              </span>
+                            </div>
+                            <span className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#131A2A] px-2.5 py-1 text-[11px] font-medium text-slate-300">
+                              <Clock className="h-3 w-3 text-emerald-400" />
+                              {latestHalves.second_half.time_range || '—'}
+                            </span>
+                          </div>
+
+                          <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                              <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                                Tiempo
+                              </p>
+                              <p className="mt-1 text-sm font-bold text-white">
+                                {latestHalves.second_half.duration_minutes} min
+                              </p>
+                              <span
+                                className={`mt-1 inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${diffPillClass(
+                                  latestHalves.diff.duration_minutes
+                                )}`}
+                              >
+                                {formatSignedDiff(
+                                  latestHalves.diff.duration_minutes,
+                                  0,
+                                  'm'
+                                )}
+                              </span>
+                            </div>
+                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                              <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                                Distancia
+                              </p>
+                              <p className="mt-1 text-sm font-bold text-white">
+                                {latestHalves.second_half.distance_km.toFixed(2)} km
+                              </p>
+                              <span
+                                className={`mt-1 inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${diffPillClass(
+                                  latestHalves.diff.distance_km
+                                )}`}
+                              >
+                                {formatSignedDiff(
+                                  latestHalves.diff.distance_km,
+                                  2,
+                                  'km'
+                                )}
+                              </span>
+                            </div>
+                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                              <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                                Ritmo
+                              </p>
+                              <p className="mt-1 text-sm font-bold text-emerald-300">
+                                {latestHalves.second_half.intensity_m_min.toFixed(1)}{' '}
+                                <span className="text-[10px] font-medium text-slate-400">
+                                  m/min
+                                </span>
+                              </p>
+                              <span
+                                className={`mt-1 inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${diffPillClass(
+                                  latestHalves.diff.intensity_m_min
+                                )}`}
+                              >
+                                {formatSignedDiff(
+                                  latestHalves.diff.intensity_m_min,
+                                  1
+                                )}
+                              </span>
+                            </div>
+                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                              <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                                Sprints
+                              </p>
+                              <p className="mt-1 text-sm font-bold text-white">
+                                {latestHalves.second_half.sprints}
+                              </p>
+                              <span
+                                className={`mt-1 inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${diffPillClass(
+                                  latestHalves.diff.sprints
+                                )}`}
+                              >
+                                {formatSignedDiff(latestHalves.diff.sprints, 0)}
+                              </span>
+                            </div>
+                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 col-span-2 sm:col-span-1">
+                              <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                                Balones
+                              </p>
+                              <p className="mt-1 text-sm font-bold text-white">
+                                {latestHalves.second_half.balls_played}
+                              </p>
+                              <span
+                                className={`mt-1 inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${diffPillClass(
+                                  latestHalves.diff.balls_played
+                                )}`}
+                              >
+                                {formatSignedDiff(
+                                  latestHalves.diff.balls_played,
+                                  0
+                                )}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {latestHalves.second_half.summary && (
+                          <div className="mt-3.5 rounded-xl border border-slate-800/90 bg-[#131A2A]/70 px-3.5 py-2.5 text-xs leading-relaxed text-slate-300">
+                            {latestHalves.second_half.summary}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-slate-700/90 bg-[#0B0F19]/65 px-4 py-3 text-xs text-slate-400">
+                      <span>
+                        Esta sesión todavía no tiene el desglose numérico de 1.ª y 2.ª parte.
+                        Pulsa <strong className="text-slate-200">Re-analizar</strong> para
+                        calcular las dos partes a partir de los bloques de 5 minutos.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAiViewPreference('full')}
+                        className="font-semibold text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                      >
+                        Ver partido completo →
+                      </button>
+                    </div>
+                  )
+                ) : (
+                  /* VISTA 2: Partido completo (oculta el desglose por partes y muestra totales) */
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-9">
+                    {fullMatchStats.map((stat) => (
+                      <div
+                        key={stat.label}
+                        className="rounded-xl border border-slate-800/90 bg-[#0B0F19]/80 px-3 py-2.5"
+                      >
+                        <p className="truncate text-[10px] uppercase tracking-wider text-slate-400">
+                          {stat.label}
+                        </p>
+                        <p className={`mt-1 text-sm font-bold ${stat.accent}`}>
+                          {stat.value}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Análisis global del entrenador: Titular + resumen */}
                 <div className="rounded-xl border border-slate-800/90 bg-[#0B0F19]/80 p-4 space-y-1.5">
                   <p className="text-sm font-semibold leading-relaxed text-white">
                     {ai.headline}
@@ -622,137 +1005,7 @@ export function Dashboard({
                   )}
                 </div>
 
-                {/* Fila compacta de juego real + comparativa 1.ª vs 2.ª Parte */}
-                {(ai.real_metrics ||
-                  (ai.halves_comparison?.first_half &&
-                    ai.halves_comparison?.second_half)) && (
-                  <div className="space-y-2.5">
-                    {ai.real_metrics && (
-                      <div className="grid grid-cols-3 gap-2">
-                        <div className="rounded-xl border border-emerald-500/25 bg-[#0B0F19]/80 px-3 py-2">
-                          <p className="text-[10px] uppercase tracking-wider text-slate-400">
-                            Tiempo real
-                          </p>
-                          <p className="mt-0.5 text-sm font-bold text-emerald-300">
-                            {ai.real_metrics.duration_minutes} min
-                          </p>
-                        </div>
-                        <div className="rounded-xl border border-emerald-500/25 bg-[#0B0F19]/80 px-3 py-2">
-                          <p className="text-[10px] uppercase tracking-wider text-slate-400">
-                            Distancia real
-                          </p>
-                          <p className="mt-0.5 text-sm font-bold text-white">
-                            {Number(ai.real_metrics.distance_km).toFixed(2)} km
-                          </p>
-                        </div>
-                        <div className="rounded-xl border border-emerald-500/25 bg-[#0B0F19]/80 px-3 py-2">
-                          <p className="text-[10px] uppercase tracking-wider text-slate-400">
-                            Ritmo real
-                          </p>
-                          <p className="mt-0.5 text-sm font-bold text-white">
-                            {Number(ai.real_metrics.intensity_m_min).toFixed(1)} m/min
-                          </p>
-                        </div>
-                      </div>
-                    )}
-
-                    {ai.halves_comparison?.first_half &&
-                      ai.halves_comparison?.second_half && (() => {
-                        const hc = ai.halves_comparison;
-                        const first = hc.first_half;
-                        const second = hc.second_half;
-                        const pct = Number(
-                          hc.diff?.intensity_pct ??
-                            (Number(first.intensity_m_min) > 0
-                              ? ((Number(second.intensity_m_min) -
-                                  Number(first.intensity_m_min)) /
-                                  Number(first.intensity_m_min)) *
-                                100
-                              : 0)
-                        );
-                        const pctSign = pct > 0 ? '+' : '';
-                        const pctPositive = pct >= 0;
-
-                        return (
-                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                            <div className="rounded-xl border border-slate-800 bg-[#0B0F19]/75 px-3.5 py-2.5">
-                              <div className="flex items-center justify-between">
-                                <span className="text-xs font-semibold text-emerald-300">
-                                  1.ª Parte
-                                </span>
-                                <span className="text-[11px] text-slate-400">
-                                  {first.duration_minutes} min
-                                </span>
-                              </div>
-                              <p className="mt-1 text-xs text-slate-200">
-                                <span className="font-semibold text-white">
-                                  {Number(first.distance_km).toFixed(2)} km
-                                </span>{' '}
-                                · {first.sprints} sprints ·{' '}
-                                <span className="font-semibold text-emerald-300">
-                                  {Number(first.intensity_m_min).toFixed(1)} m/min
-                                </span>
-                              </p>
-                            </div>
-
-                            <div className="rounded-xl border border-slate-800 bg-[#0B0F19]/75 px-3.5 py-2.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-xs font-semibold text-emerald-300">
-                                    2.ª Parte
-                                  </span>
-                                  <span
-                                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                                      pctPositive
-                                        ? 'bg-emerald-500/15 text-emerald-300'
-                                        : 'bg-amber-500/15 text-amber-300'
-                                    }`}
-                                  >
-                                    {pctSign}
-                                    {pct.toFixed(1)}% ritmo
-                                  </span>
-                                </div>
-                                <span className="text-[11px] text-slate-400">
-                                  {second.duration_minutes} min
-                                </span>
-                              </div>
-                              <p className="mt-1 text-xs text-slate-200">
-                                <span className="font-semibold text-white">
-                                  {Number(second.distance_km).toFixed(2)} km
-                                </span>{' '}
-                                · {second.sprints} sprints ·{' '}
-                                <span className="font-semibold text-emerald-300">
-                                  {Number(second.intensity_m_min).toFixed(1)} m/min
-                                </span>
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      })()}
-                  </div>
-                )}
-
-                {/* Badges de fases detectadas */}
-                {Array.isArray(ai.detected_phases) && ai.detected_phases.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {ai.detected_phases.map((ph, idx) => (
-                      <span
-                        key={`phase-${idx}`}
-                        title={ph.summary || ''}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0B0F19]/80 px-2.5 py-1 text-[11px] text-slate-200"
-                      >
-                        <span className="font-semibold text-emerald-300">
-                          {ph.phase}
-                        </span>
-                        {ph.time_range && (
-                          <span className="text-slate-400">{ph.time_range}</span>
-                        )}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {/* Puntos fuertes + Avisos / Mejoras */}
+                {/* Puntos fuertes + Avisos / A mejorar */}
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {Array.isArray(ai.positives) && ai.positives.length > 0 && (
                     <div className="space-y-2">
@@ -793,16 +1046,35 @@ export function Dashboard({
                   )}
                 </div>
 
-                {/* Consejo de recuperación */}
-                {ai.recovery_tip && (
-                  <div className="flex items-start gap-2.5 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-sky-200">
-                    <HeartPulse className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
-                    <div>
-                      <span className="font-semibold text-sky-300">
-                        Recuperación:{' '}
-                      </span>
-                      <span>{ai.recovery_tip}</span>
-                    </div>
+                {/* Consejo táctico + Recuperación */}
+                {(ai.tactical_tip || ai.recovery_tip) && (
+                  <div
+                    className={`grid grid-cols-1 gap-3 ${
+                      ai.tactical_tip && ai.recovery_tip ? 'md:grid-cols-2' : ''
+                    }`}
+                  >
+                    {ai.tactical_tip && (
+                      <div className="flex items-start gap-2.5 rounded-xl border border-indigo-500/25 bg-indigo-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-indigo-200">
+                        <Compass className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" />
+                        <div>
+                          <span className="font-semibold text-indigo-300">
+                            Consejo táctico:{' '}
+                          </span>
+                          <span>{ai.tactical_tip}</span>
+                        </div>
+                      </div>
+                    )}
+                    {ai.recovery_tip && (
+                      <div className="flex items-start gap-2.5 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-sky-200">
+                        <HeartPulse className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+                        <div>
+                          <span className="font-semibold text-sky-300">
+                            Recuperación:{' '}
+                          </span>
+                          <span>{ai.recovery_tip}</span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

@@ -24,12 +24,17 @@ import {
   Compass,
   HeartPulse,
   RefreshCw,
+  ArrowLeftRight,
+  Clock,
 } from 'lucide-react';
 import {
   getSessionWorkload,
   getSessionShotSpeedKmh,
   getSessionIntensityMPerMin,
   getEffectiveSession,
+  getSessionHalvesComparison,
+  isMatchSession,
+  resolveSessionOpponent,
   calculateWorkloadScore,
   analyzeSessionPerformance,
 } from '../utils/metrics';
@@ -153,6 +158,19 @@ export function SessionDetailModal({
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [analyzingAi, setAnalyzingAi] = useState(false);
   const [aiError, setAiError] = useState(null);
+  const [activeTab, setActiveTab] = useState('detail');
+  const [compareSessionId, setCompareSessionId] = useState('');
+
+  const comparableSessions = useMemo(() => {
+    if (!session || !Array.isArray(allSessions)) return [];
+    return [...allSessions]
+      .filter((s) => s && s.id !== session.id)
+      .sort((a, b) =>
+        String(b.date || b.created_at || '').localeCompare(
+          String(a.date || a.created_at || '')
+        )
+      );
+  }, [allSessions, session]);
 
   useEffect(() => {
     if (!session) return;
@@ -175,6 +193,18 @@ export function SessionDetailModal({
     setSaveError(null);
     setSaveSuccess(false);
     setAiError(null);
+    setActiveTab('detail');
+
+    const others = (Array.isArray(allSessions) ? allSessions : [])
+      .filter((s) => s && s.id !== session.id)
+      .sort((a, b) =>
+        String(b.date || b.created_at || '').localeCompare(
+          String(a.date || a.created_at || '')
+        )
+      );
+    const preferred =
+      others.find((s) => s.type === session.type) || others[0] || null;
+    setCompareSessionId(preferred?.id ? String(preferred.id) : '');
   }, [session?.id]);
 
   useEffect(() => {
@@ -234,6 +264,33 @@ export function SessionDetailModal({
     };
     return analyzeSessionPerformance(liveSession, allSessions);
   }, [effectiveSession, form, previewWorkload, allSessions]);
+
+  const comparedSessionRaw = useMemo(
+    () =>
+      comparableSessions.find((s) => String(s.id) === String(compareSessionId)) ||
+      comparableSessions[0] ||
+      null,
+    [comparableSessions, compareSessionId]
+  );
+
+  const comparedEffectiveSession = useMemo(
+    () =>
+      comparedSessionRaw
+        ? getEffectiveSession(comparedSessionRaw, metricsMode)
+        : null,
+    [comparedSessionRaw, metricsMode]
+  );
+
+  const currentHalves = useMemo(
+    () => (session ? getSessionHalvesComparison(session) : null),
+    [session]
+  );
+
+  const comparedHalves = useMemo(
+    () =>
+      comparedSessionRaw ? getSessionHalvesComparison(comparedSessionRaw) : null,
+    [comparedSessionRaw]
+  );
 
   if (!session || !effectiveSession) return null;
 
@@ -297,50 +354,523 @@ export function SessionDetailModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecera fija */}
-        <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-slate-800/80 bg-[#131A2A]/95 px-5 py-4 backdrop-blur-md sm:px-6">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`rounded-md px-2.5 py-0.5 text-[11px] font-semibold ${
-                  session.type === 'Partido'
-                    ? 'bg-[#F59E0B]/15 text-[#F59E0B]'
-                    : 'bg-[#10B981]/15 text-[#10B981]'
-                }`}
+        <div className="sticky top-0 z-10 border-b border-slate-800/80 bg-[#131A2A]/95 px-5 py-4 backdrop-blur-md sm:px-6">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`rounded-md px-2.5 py-0.5 text-[11px] font-semibold ${
+                    session.type === 'Partido'
+                      ? 'bg-[#F59E0B]/15 text-[#F59E0B]'
+                      : 'bg-[#10B981]/15 text-[#10B981]'
+                  }`}
+                >
+                  {session.type || 'Sesión'}
+                </span>
+                <span className="inline-flex items-center gap-1 text-xs text-slate-400">
+                  <Calendar className="h-3.5 w-3.5" />
+                  {formatDateEs(session.date)}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-lg bg-[#10B981]/15 px-2.5 py-0.5 text-xs font-semibold text-[#10B981]">
+                  <Flame className="h-3.5 w-3.5" />
+                  {previewWorkload} pts carga
+                </span>
+              </div>
+              <h3
+                id="session-detail-title"
+                className="text-lg font-bold text-white sm:text-xl"
               >
-                {session.type || 'Sesión'}
-              </span>
-              <span className="inline-flex items-center gap-1 text-xs text-slate-400">
-                <Calendar className="h-3.5 w-3.5" />
-                {formatDateEs(session.date)}
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-lg bg-[#10B981]/15 px-2.5 py-0.5 text-xs font-semibold text-[#10B981]">
-                <Flame className="h-3.5 w-3.5" />
-                {previewWorkload} pts carga
-              </span>
+                {session.title}
+              </h3>
+              {form.opponent.trim() && (
+                <p className="text-xs font-medium text-slate-300">
+                  Rival: <span className="text-white">{form.opponent}</span>
+                </p>
+              )}
             </div>
-            <h3
-              id="session-detail-title"
-              className="text-lg font-bold text-white sm:text-xl"
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Cerrar detalle de sesión"
+              className="rounded-xl border border-slate-800 bg-[#0B0F19] p-2 text-slate-400 transition hover:border-slate-700 hover:text-white cursor-pointer"
             >
-              {session.title}
-            </h3>
-            {form.opponent.trim() && (
-              <p className="text-xs font-medium text-slate-300">
-                Rival: <span className="text-white">{form.opponent}</span>
-              </p>
-            )}
+              <X className="h-5 w-5" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar detalle de sesión"
-            className="rounded-xl border border-slate-800 bg-[#0B0F19] p-2 text-slate-400 transition hover:border-slate-700 hover:text-white cursor-pointer"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          {/* Pestañas del modal: Detalle vs Comparar con otra sesión */}
+          <div className="mt-3.5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('detail')}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                activeTab === 'detail'
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : 'border-slate-800 bg-[#0B0F19]/80 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" />
+              <span>Detalle y análisis</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('compare')}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                activeTab === 'compare'
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : 'border-slate-800 bg-[#0B0F19]/80 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              <span>Comparar con otra sesión</span>
+            </button>
+          </div>
         </div>
 
+        {activeTab === 'compare' ? (() => {
+          if (!comparedSessionRaw || !comparedEffectiveSession) {
+            return (
+              <div className="p-6">
+                <div className="rounded-2xl border border-dashed border-slate-800 bg-[#0B0F19]/70 p-8 text-center text-sm text-slate-400">
+                  No hay otras sesiones guardadas para comparar todavía.
+                </div>
+              </div>
+            );
+          }
+
+          const currentIntensity =
+            metricsMode === 'real' && realMetrics?.intensity_m_min != null
+              ? Number(realMetrics.intensity_m_min)
+              : getSessionIntensityMPerMin(effectiveSession);
+          const comparedRealMetrics =
+            comparedSessionRaw.ai_analysis?.real_metrics || null;
+          const comparedIntensity =
+            metricsMode === 'real' && comparedRealMetrics?.intensity_m_min != null
+              ? Number(comparedRealMetrics.intensity_m_min)
+              : getSessionIntensityMPerMin(comparedEffectiveSession);
+
+          const currentRpeVal =
+            form.rpe != null && Number.isFinite(Number(form.rpe))
+              ? Number(form.rpe)
+              : null;
+          const comparedRpeVal =
+            comparedSessionRaw.rpe != null &&
+            Number.isFinite(Number(comparedSessionRaw.rpe)) &&
+            Number(comparedSessionRaw.rpe) > 0
+              ? Number(comparedSessionRaw.rpe)
+              : null;
+
+          const comparisonRows = [
+            {
+              key: 'distance_km',
+              label: 'Distancia',
+              unit: 'km',
+              decimals: 2,
+              current: Number(effectiveSession.distance_km ?? 0),
+              compared: Number(comparedEffectiveSession.distance_km ?? 0),
+              higherIsBetter: true,
+            },
+            {
+              key: 'duration_minutes',
+              label: 'Tiempo',
+              unit: 'min',
+              decimals: 0,
+              current: Number(effectiveSession.duration_minutes ?? 0),
+              compared: Number(comparedEffectiveSession.duration_minutes ?? 0),
+              higherIsBetter: true,
+            },
+            {
+              key: 'intensity_m_min',
+              label: 'Ritmo',
+              unit: 'm/min',
+              decimals: 1,
+              current: Number(currentIntensity ?? 0),
+              compared: Number(comparedIntensity ?? 0),
+              higherIsBetter: true,
+            },
+            {
+              key: 'high_intensity_km',
+              label: 'Alta Intensidad',
+              unit: 'km',
+              decimals: 2,
+              current: Number(effectiveSession.high_intensity_km ?? 0),
+              compared: Number(comparedEffectiveSession.high_intensity_km ?? 0),
+              higherIsBetter: true,
+            },
+            {
+              key: 'sprints',
+              label: 'Sprints',
+              unit: '',
+              decimals: 0,
+              current: Number(effectiveSession.sprints ?? 0),
+              compared: Number(comparedEffectiveSession.sprints ?? 0),
+              higherIsBetter: true,
+            },
+            {
+              key: 'max_speed_kmh',
+              label: 'Vel. punta',
+              unit: 'km/h',
+              decimals: 1,
+              current: Number(session.max_speed_kmh ?? 0),
+              compared: Number(comparedSessionRaw.max_speed_kmh ?? 0),
+              higherIsBetter: true,
+            },
+            {
+              key: 'passes',
+              label: 'Pases',
+              unit: '',
+              decimals: 0,
+              current: Number(session.passes ?? 0),
+              compared: Number(comparedSessionRaw.passes ?? 0),
+              higherIsBetter: true,
+            },
+            {
+              key: 'shots',
+              label: 'Tiros',
+              unit: '',
+              decimals: 0,
+              current: Number(session.shots ?? 0),
+              compared: Number(comparedSessionRaw.shots ?? 0),
+              higherIsBetter: true,
+            },
+            {
+              key: 'shot_speed',
+              label: 'Potencia de tiro',
+              unit: 'km/h',
+              decimals: 1,
+              current: getSessionShotSpeedKmh(session),
+              compared: getSessionShotSpeedKmh(comparedSessionRaw),
+              higherIsBetter: true,
+              hideZeroAsDash: true,
+            },
+            {
+              key: 'workload',
+              label: 'Carga (Workload)',
+              unit: 'pts',
+              decimals: 1,
+              current: Number(previewWorkload ?? 0),
+              compared: Number(getSessionWorkload(comparedSessionRaw) ?? 0),
+              higherIsBetter: true,
+            },
+            {
+              key: 'rpe',
+              label: 'RPE',
+              unit: '/10',
+              decimals: 0,
+              current: currentRpeVal,
+              compared: comparedRpeVal,
+              higherIsBetter: false,
+              nullable: true,
+            },
+          ];
+
+          const bothHaveHalves =
+            isMatchSession(session) &&
+            isMatchSession(comparedSessionRaw) &&
+            Boolean(currentHalves) &&
+            Boolean(comparedHalves);
+
+          const formatMetricVal = (val, decimals, unit, nullable, hideZeroAsDash) => {
+            if (nullable && (val == null || !Number.isFinite(val))) return '—';
+            if (hideZeroAsDash && (!Number.isFinite(val) || val <= 0)) return '—';
+            const n = Number(val) || 0;
+            const numStr = decimals > 0 ? n.toFixed(decimals) : String(Math.round(n));
+            if (!unit) return numStr;
+            return unit === '/10' ? `${numStr}/10` : `${numStr} ${unit}`;
+          };
+
+          const renderDiffBadge = (delta, decimals, unit, higherIsBetter = true) => {
+            if (delta == null || !Number.isFinite(delta)) {
+              return (
+                <span className="rounded-lg border border-slate-800 bg-slate-900/70 px-2 py-0.5 text-[11px] font-medium text-slate-500">
+                  —
+                </span>
+              );
+            }
+            const eps = 10 ** -(decimals + 1);
+            if (Math.abs(delta) < eps) {
+              return (
+                <span className="rounded-lg border border-slate-700/80 bg-slate-800/80 px-2 py-0.5 text-[11px] font-semibold text-slate-400">
+                  0{unit && unit !== '/10' ? ` ${unit}` : ''}
+                </span>
+              );
+            }
+            const isPositive = delta > 0;
+            const isGood = higherIsBetter ? isPositive : !isPositive;
+            const sign = isPositive ? '+' : '';
+            const numStr =
+              decimals > 0 ? delta.toFixed(decimals) : String(Math.round(delta));
+            const suffix = unit && unit !== '/10' ? ` ${unit}` : '';
+            return (
+              <span
+                className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${
+                  isGood
+                    ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                    : 'border-rose-500/35 bg-rose-500/15 text-rose-300'
+                }`}
+              >
+                {sign}
+                {numStr}
+                {suffix}
+              </span>
+            );
+          };
+
+          return (
+            <div className="space-y-5 p-5 sm:p-6">
+              {/* Selector de sesión a comparar */}
+              <div className="rounded-2xl border border-slate-800 bg-[#0B0F19]/85 p-4 space-y-3">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h4 className="text-sm font-semibold text-white">
+                      Comparativa lado a lado
+                    </h4>
+                    <p className="text-xs text-slate-400">
+                      Elige cualquier sesión guardada para contrastar tus métricas{' '}
+                      ({metricsMode === 'real' ? 'modo juego real' : 'sensor completo'}).
+                    </p>
+                  </div>
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                    Comparar con:
+                  </span>
+                  <select
+                    value={String(comparedSessionRaw.id)}
+                    onChange={(e) => setCompareSessionId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-[#131A2A] px-3 py-2.5 text-sm text-white focus:border-[#10B981] focus:outline-none cursor-pointer"
+                  >
+                    {comparableSessions.map((item) => {
+                      const opp = resolveSessionOpponent(item);
+                      const labelExtra =
+                        opp && opp !== item.title
+                          ? `${item.title} (vs ${opp})`
+                          : item.title || opp;
+                      return (
+                        <option key={item.id} value={String(item.id)}>
+                          {formatDateEs(item.date)} · {item.type || 'Sesión'} ·{' '}
+                          {labelExtra}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+
+                <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-2">
+                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+                      Sesión actual
+                    </p>
+                    <p className="mt-0.5 truncate text-xs font-bold text-white">
+                      {session.title}
+                    </p>
+                    <p className="text-[11px] text-slate-300">
+                      {formatDateEs(session.date)} · {session.type || 'Sesión'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-700/80 bg-[#131A2A]/90 px-3 py-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Sesión elegida
+                    </p>
+                    <p className="mt-0.5 truncate text-xs font-bold text-white">
+                      {comparedSessionRaw.title}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {formatDateEs(comparedSessionRaw.date)} ·{' '}
+                      {comparedSessionRaw.type || 'Sesión'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Tabla comparativa de las 11 métricas */}
+              <div className="overflow-x-auto rounded-2xl border border-slate-800/90 bg-[#0B0F19]/80">
+                <table className="w-full min-w-[460px] text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                      <th className="px-4 py-3">Métrica</th>
+                      <th className="px-3 py-3 text-right text-emerald-300">
+                        Sesión actual
+                      </th>
+                      <th className="px-3 py-3 text-right text-slate-300">
+                        Sesión elegida
+                      </th>
+                      <th className="px-4 py-3 text-right">Diferencial</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {comparisonRows.map((row) => {
+                      const missingOne =
+                        (row.nullable &&
+                          (row.current == null || row.compared == null)) ||
+                        (row.hideZeroAsDash &&
+                          (row.current <= 0 || row.compared <= 0));
+                      const delta = missingOne
+                        ? null
+                        : Number(row.current) - Number(row.compared);
+
+                      return (
+                        <tr
+                          key={row.key}
+                          className="transition-colors hover:bg-slate-800/25"
+                        >
+                          <td className="px-4 py-2.5 font-medium text-slate-200">
+                            {row.label}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-bold text-white">
+                            {formatMetricVal(
+                              row.current,
+                              row.decimals,
+                              row.unit,
+                              row.nullable,
+                              row.hideZeroAsDash
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-medium text-slate-300">
+                            {formatMetricVal(
+                              row.compared,
+                              row.decimals,
+                              row.unit,
+                              row.nullable,
+                              row.hideZeroAsDash
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5 text-right">
+                            {renderDiffBadge(
+                              delta,
+                              row.decimals,
+                              row.unit,
+                              row.higherIsBetter
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mini-comparativa de 1.ª y 2.ª Partes si ambos son partidos con halves_comparison */}
+              {bothHaveHalves && (
+                <div className="space-y-3 rounded-2xl border border-emerald-500/25 bg-[#0B0F19]/85 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h5 className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+                        Comparativa por partes (1.ª y 2.ª Parte)
+                      </h5>
+                      <p className="text-[11px] text-slate-400">
+                        Contraste directo entre las mitades de ambos partidos.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-semibold text-emerald-300">
+                        Actual 2.ª vs 1.ª:{' '}
+                        {currentHalves.diff.pace_change_pct > 0 ? '+' : ''}
+                        {currentHalves.diff.pace_change_pct.toFixed(1)}%
+                      </span>
+                      <span className="rounded-lg border border-slate-700 bg-[#131A2A] px-2 py-0.5 font-medium text-slate-300">
+                        Elegida 2.ª vs 1.ª:{' '}
+                        {comparedHalves.diff.pace_change_pct > 0 ? '+' : ''}
+                        {comparedHalves.diff.pace_change_pct.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {[
+                      {
+                        label: '1.ª Parte',
+                        curr: currentHalves.first_half,
+                        comp: comparedHalves.first_half,
+                      },
+                      {
+                        label: '2.ª Parte',
+                        curr: currentHalves.second_half,
+                        comp: comparedHalves.second_half,
+                      },
+                    ].map((block) => (
+                      <div
+                        key={block.label}
+                        className="rounded-xl border border-slate-800 bg-[#131A2A]/85 p-3.5 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-emerald-300">
+                            {block.label}
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {block.curr.duration_minutes}m vs{' '}
+                            {block.comp.duration_minutes}m
+                          </span>
+                        </div>
+                        <div className="space-y-1.5 text-xs">
+                          {[
+                            {
+                              name: 'Distancia',
+                              c: block.curr.distance_km,
+                              o: block.comp.distance_km,
+                              dec: 2,
+                              unit: 'km',
+                            },
+                            {
+                              name: 'Ritmo',
+                              c: block.curr.intensity_m_min,
+                              o: block.comp.intensity_m_min,
+                              dec: 1,
+                              unit: 'm/min',
+                            },
+                            {
+                              name: 'Sprints',
+                              c: block.curr.sprints,
+                              o: block.comp.sprints,
+                              dec: 0,
+                              unit: '',
+                            },
+                            {
+                              name: 'Balones',
+                              c: block.curr.balls_played,
+                              o: block.comp.balls_played,
+                              dec: 0,
+                              unit: '',
+                            },
+                          ].map((m) => (
+                            <div
+                              key={m.name}
+                              className="flex items-center justify-between gap-2 rounded-lg bg-[#0B0F19]/65 px-2.5 py-1.5"
+                            >
+                              <span className="text-slate-400">{m.name}</span>
+                              <div className="flex items-center gap-2">
+                                <span className="font-semibold text-white">
+                                  {m.dec > 0 ? m.c.toFixed(m.dec) : m.c}
+                                  {m.unit ? ` ${m.unit}` : ''}
+                                </span>
+                                <span className="text-[11px] text-slate-500">
+                                  vs {m.dec > 0 ? m.o.toFixed(m.dec) : m.o}
+                                </span>
+                                {renderDiffBadge(m.c - m.o, m.dec, m.unit, true)}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-xl border border-slate-700 bg-[#131A2A] px-4 py-2 text-sm font-medium text-slate-300 transition hover:text-white cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          );
+        })() : (
         <div className="space-y-6 p-5 sm:p-6">
           {/* Métricas físicas */}
           <section className="space-y-3">
@@ -567,7 +1097,7 @@ export function SessionDetailModal({
                 {((Array.isArray(aiAnalysis.detected_phases) &&
                   aiAnalysis.detected_phases.length > 0) ||
                   realMetrics ||
-                  aiAnalysis.halves_comparison) && (
+                  currentHalves) && (
                   <div className="space-y-3 rounded-xl border border-slate-800/90 bg-[#131A2A]/60 p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
@@ -607,16 +1137,68 @@ export function SessionDetailModal({
                             </thead>
                             <tbody className="divide-y divide-slate-800/60">
                               {aiAnalysis.detected_phases.map((ph, idx) => {
+                                const phaseName = String(ph.phase || '');
+                                const isFirstHalfRow =
+                                  !/2\.?ª?|segunda|\b2a\b/i.test(phaseName) &&
+                                  /1\.?ª|\b1a\b|primera|1er\s*tiempo/i.test(phaseName);
+                                const isSecondHalfRow =
+                                  /2\.?ª|\b2a\b|segunda|2\.?º?\s*tiempo/i.test(phaseName);
                                 const isPlaying =
                                   typeof ph.is_playing_time === 'boolean'
                                     ? ph.is_playing_time
-                                    : /1\.?ª?\s*parte|2\.?ª?\s*parte|primer|segund|partido|juego/i.test(
-                                        ph.phase || ''
-                                      ) &&
+                                    : (isFirstHalfRow ||
+                                        isSecondHalfRow ||
+                                        /partido|juego/i.test(phaseName)) &&
                                       !/calentamiento|descanso|final|vuelta/i.test(
-                                        ph.phase || ''
+                                        phaseName
                                       );
-                                const st = ph.stats || null;
+
+                                // Priorizar ph.stats; si faltara en una mitad, respaldar desde halves_comparison
+                                const rawStats =
+                                  ph.stats && typeof ph.stats === 'object'
+                                    ? ph.stats
+                                    : isFirstHalfRow && currentHalves?.first_half
+                                      ? currentHalves.first_half
+                                      : isSecondHalfRow && currentHalves?.second_half
+                                        ? currentHalves.second_half
+                                        : null;
+
+                                const hasDur =
+                                  rawStats?.duration_minutes != null &&
+                                  Number.isFinite(Number(rawStats.duration_minutes));
+                                const durVal = hasDur
+                                  ? Math.round(Number(rawStats.duration_minutes))
+                                  : null;
+
+                                const hasDist =
+                                  rawStats?.distance_km != null &&
+                                  Number.isFinite(Number(rawStats.distance_km));
+                                const distVal = hasDist
+                                  ? Number(rawStats.distance_km)
+                                  : null;
+
+                                const hasPace =
+                                  rawStats?.intensity_m_min != null &&
+                                  Number.isFinite(Number(rawStats.intensity_m_min));
+                                const paceVal = hasPace
+                                  ? Number(rawStats.intensity_m_min)
+                                  : durVal > 0 && distVal != null
+                                    ? (distVal * 1000) / durVal
+                                    : null;
+
+                                const hasSprints =
+                                  rawStats?.sprints != null &&
+                                  Number.isFinite(Number(rawStats.sprints));
+                                const sprintsVal = hasSprints
+                                  ? Math.round(Number(rawStats.sprints))
+                                  : null;
+
+                                const hasBalls =
+                                  rawStats?.balls_played != null &&
+                                  Number.isFinite(Number(rawStats.balls_played));
+                                const ballsVal = hasBalls
+                                  ? Math.round(Number(rawStats.balls_played))
+                                  : null;
 
                                 return (
                                   <tr
@@ -624,7 +1206,7 @@ export function SessionDetailModal({
                                     className={
                                       isPlaying
                                         ? 'bg-emerald-500/[0.08] text-slate-100'
-                                        : 'text-slate-400 opacity-75'
+                                        : 'text-slate-400 opacity-80'
                                     }
                                   >
                                     <td className="px-3 py-2 align-top">
@@ -649,27 +1231,23 @@ export function SessionDetailModal({
                                       {ph.time_range || '—'}
                                     </td>
                                     <td className="px-2.5 py-2 align-top whitespace-nowrap font-medium">
-                                      {st?.duration_minutes != null
-                                        ? `${st.duration_minutes} min`
+                                      {durVal != null ? `${durVal} min` : '—'}
+                                    </td>
+                                    <td className="px-2.5 py-2 align-top whitespace-nowrap font-medium">
+                                      {distVal != null
+                                        ? `${distVal.toFixed(2)} km`
                                         : '—'}
                                     </td>
                                     <td className="px-2.5 py-2 align-top whitespace-nowrap font-medium">
-                                      {st?.distance_km != null
-                                        ? `${Number(st.distance_km).toFixed(2)} km`
-                                        : '—'}
-                                    </td>
-                                    <td className="px-2.5 py-2 align-top whitespace-nowrap font-medium">
-                                      {st?.intensity_m_min != null
-                                        ? `${Number(st.intensity_m_min).toFixed(1)} m/min`
+                                      {paceVal != null
+                                        ? `${paceVal.toFixed(1)} m/min`
                                         : '—'}
                                     </td>
                                     <td className="px-2.5 py-2 align-top whitespace-nowrap">
-                                      {st?.sprints != null ? st.sprints : '—'}
+                                      {sprintsVal != null ? sprintsVal : '—'}
                                     </td>
                                     <td className="px-3 py-2 align-top whitespace-nowrap">
-                                      {st?.balls_played != null
-                                        ? st.balls_played
-                                        : '—'}
+                                      {ballsVal != null ? ballsVal : '—'}
                                     </td>
                                   </tr>
                                 );
@@ -680,143 +1258,143 @@ export function SessionDetailModal({
                       )}
 
                     {/* Comparativa lado a lado: 1.ª Parte vs 2.ª Parte */}
-                    {aiAnalysis.halves_comparison?.first_half &&
-                      aiAnalysis.halves_comparison?.second_half && (() => {
-                        const hc = aiAnalysis.halves_comparison;
-                        const first = hc.first_half;
-                        const second = hc.second_half;
-                        const diff = hc.diff || {
-                          distance_km: Number(second.distance_km) - Number(first.distance_km),
-                          intensity_m_min:
-                            Number(second.intensity_m_min) - Number(first.intensity_m_min),
-                          sprints: Number(second.sprints) - Number(first.sprints),
-                          balls_played:
-                            Number(second.balls_played) - Number(first.balls_played),
-                          intensity_pct:
-                            Number(first.intensity_m_min) > 0
-                              ? ((Number(second.intensity_m_min) -
-                                  Number(first.intensity_m_min)) /
-                                  Number(first.intensity_m_min)) *
-                                100
-                              : 0,
-                        };
+                    {currentHalves && (() => {
+                      const first = currentHalves.first_half;
+                      const second = currentHalves.second_half;
+                      const diff = currentHalves.diff;
 
-                        const diffBadgeClass = (val) =>
-                          Number(val) >= 0
-                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                            : 'border-amber-500/30 bg-amber-500/10 text-amber-300';
+                      const diffBadgeClass = (val) =>
+                        Number(val) >= 0
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                          : 'border-rose-500/30 bg-rose-500/10 text-rose-300';
 
-                        const formatSigned = (val, decimals = 0, suffix = '') => {
-                          const n = Number(val) || 0;
-                          const sign = n > 0 ? '+' : '';
-                          return `${sign}${n.toFixed(decimals)}${suffix}`;
-                        };
+                      const formatSigned = (val, decimals = 0, suffix = '') => {
+                        const n = Number(val) || 0;
+                        const sign = n > 0 ? '+' : '';
+                        return `${sign}${n.toFixed(decimals)}${suffix}`;
+                      };
 
-                        return (
-                          <div className="space-y-2 pt-1">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
-                                1.ª Parte vs 2.ª Parte
-                              </p>
-                              <span
-                                className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${diffBadgeClass(
-                                  diff.intensity_pct
-                                )}`}
+                      return (
+                        <div className="space-y-2 pt-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                              1.ª Parte vs 2.ª Parte
+                            </p>
+                            <span
+                              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${diffBadgeClass(
+                                diff.pace_change_pct
+                              )}`}
+                            >
+                              Ritmo 2.ª vs 1.ª:{' '}
+                              {formatSigned(diff.pace_change_pct, 1, '%')}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                            {[
+                              { label: '1.ª Parte', data: first },
+                              { label: '2.ª Parte', data: second },
+                            ].map((half) => (
+                              <div
+                                key={half.label}
+                                className="rounded-xl border border-emerald-500/25 bg-[#0B0F19]/80 p-3 space-y-2"
                               >
-                                Ritmo 2.ª vs 1.ª:{' '}
-                                {formatSigned(diff.intensity_pct, 1, '%')}
-                              </span>
-                            </div>
-
-                            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                              {[
-                                { label: '1.ª Parte', data: first },
-                                { label: '2.ª Parte', data: second },
-                              ].map((half) => (
-                                <div
-                                  key={half.label}
-                                  className="rounded-xl border border-emerald-500/25 bg-[#0B0F19]/80 p-3"
-                                >
-                                  <div className="mb-2 flex items-center justify-between">
-                                    <span className="text-xs font-semibold text-emerald-300">
-                                      {half.label}
-                                    </span>
-                                    <span className="text-[11px] text-slate-400">
-                                      {half.data.duration_minutes} min
-                                    </span>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold text-emerald-300">
+                                    {half.label}
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                                    <Clock className="h-3 w-3 text-slate-500" />
+                                    {half.data.time_range && half.data.time_range !== '—'
+                                      ? `${half.data.time_range} · `
+                                      : ''}
+                                    {half.data.duration_minutes} min
+                                  </span>
+                                </div>
+                                <div className="grid grid-cols-2 gap-2 text-xs">
+                                  <div>
+                                    <p className="text-[10px] text-slate-400">
+                                      Distancia
+                                    </p>
+                                    <p className="font-semibold text-white">
+                                      {Number(half.data.distance_km).toFixed(2)} km
+                                    </p>
                                   </div>
-                                  <div className="grid grid-cols-2 gap-2 text-xs">
-                                    <div>
-                                      <p className="text-[10px] text-slate-400">
-                                        Distancia
-                                      </p>
-                                      <p className="font-semibold text-white">
-                                        {Number(half.data.distance_km).toFixed(2)} km
-                                      </p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[10px] text-slate-400">
-                                        Ritmo
-                                      </p>
-                                      <p className="font-semibold text-white">
-                                        {Number(half.data.intensity_m_min).toFixed(1)}{' '}
-                                        m/min
-                                      </p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[10px] text-slate-400">
-                                        Sprints
-                                      </p>
-                                      <p className="font-semibold text-white">
-                                        {half.data.sprints}
-                                      </p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[10px] text-slate-400">
-                                        Balones
-                                      </p>
-                                      <p className="font-semibold text-white">
-                                        {half.data.balls_played}
-                                      </p>
-                                    </div>
+                                  <div>
+                                    <p className="text-[10px] text-slate-400">
+                                      Ritmo
+                                    </p>
+                                    <p className="font-semibold text-white">
+                                      {Number(half.data.intensity_m_min).toFixed(1)}{' '}
+                                      m/min
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[10px] text-slate-400">
+                                      Sprints
+                                    </p>
+                                    <p className="font-semibold text-white">
+                                      {half.data.sprints}
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[10px] text-slate-400">
+                                      Balones
+                                    </p>
+                                    <p className="font-semibold text-white">
+                                      {half.data.balls_played}
+                                    </p>
                                   </div>
                                 </div>
-                              ))}
-                            </div>
-
-                            <div className="flex flex-wrap gap-2 text-[11px]">
-                              <span
-                                className={`rounded-lg border px-2 py-1 font-medium ${diffBadgeClass(
-                                  diff.distance_km
-                                )}`}
-                              >
-                                Distancia: {formatSigned(diff.distance_km, 2, ' km')}
-                              </span>
-                              <span
-                                className={`rounded-lg border px-2 py-1 font-medium ${diffBadgeClass(
-                                  diff.intensity_m_min
-                                )}`}
-                              >
-                                Ritmo: {formatSigned(diff.intensity_m_min, 1, ' m/min')}
-                              </span>
-                              <span
-                                className={`rounded-lg border px-2 py-1 font-medium ${diffBadgeClass(
-                                  diff.sprints
-                                )}`}
-                              >
-                                Sprints: {formatSigned(diff.sprints, 0)}
-                              </span>
-                              <span
-                                className={`rounded-lg border px-2 py-1 font-medium ${diffBadgeClass(
-                                  diff.balls_played
-                                )}`}
-                              >
-                                Balones: {formatSigned(diff.balls_played, 0)}
-                              </span>
-                            </div>
+                                {half.data.summary && (
+                                  <p className="border-t border-slate-800/80 pt-2 text-[11px] leading-relaxed text-slate-300">
+                                    {half.data.summary}
+                                  </p>
+                                )}
+                              </div>
+                            ))}
                           </div>
-                        );
-                      })()}
+
+                          <div className="flex flex-wrap gap-2 text-[11px]">
+                            <span
+                              className={`rounded-lg border px-2 py-1 font-medium ${diffBadgeClass(
+                                diff.duration_minutes
+                              )}`}
+                            >
+                              Tiempo: {formatSigned(diff.duration_minutes, 0, ' min')}
+                            </span>
+                            <span
+                              className={`rounded-lg border px-2 py-1 font-medium ${diffBadgeClass(
+                                diff.distance_km
+                              )}`}
+                            >
+                              Distancia: {formatSigned(diff.distance_km, 2, ' km')}
+                            </span>
+                            <span
+                              className={`rounded-lg border px-2 py-1 font-medium ${diffBadgeClass(
+                                diff.intensity_m_min
+                              )}`}
+                            >
+                              Ritmo: {formatSigned(diff.intensity_m_min, 1, ' m/min')}
+                            </span>
+                            <span
+                              className={`rounded-lg border px-2 py-1 font-medium ${diffBadgeClass(
+                                diff.sprints
+                              )}`}
+                            >
+                              Sprints: {formatSigned(diff.sprints, 0)}
+                            </span>
+                            <span
+                              className={`rounded-lg border px-2 py-1 font-medium ${diffBadgeClass(
+                                diff.balls_played
+                              )}`}
+                            >
+                              Balones: {formatSigned(diff.balls_played, 0)}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -1217,6 +1795,7 @@ export function SessionDetailModal({
             </div>
           </form>
         </div>
+        )}
       </div>
     </div>
   );
