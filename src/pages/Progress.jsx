@@ -246,13 +246,13 @@ export function Progress({
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-white">
+          <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
             Progreso
           </h2>
-          <p className="text-sm text-slate-400">
+          <p className="text-xs text-slate-400 sm:text-sm">
             Evolución temporal por sesión, tu carta de jugador de los últimos 30 días y gestión de objetivos.
           </p>
         </div>
@@ -267,25 +267,25 @@ export function Progress({
       <EvolutionChart sessions={effectiveSessions} metricsMode={metricsMode} />
 
       {/* Rendimiento acumulado 1.ª vs 2.ª Parte */}
-      <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+      <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-4 sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
           <div>
             <h3 className="text-base font-semibold text-white">
               Rendimiento 1.ª vs 2.ª Parte
             </h3>
-            <p className="text-xs text-slate-400">
+            <p className="mt-0.5 text-xs text-slate-400">
               Media acumulada por parte en partidos con desglose IA para medir tu aguante físico en la temporada.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {halvesSummary && (
               <>
-                <span className="rounded-md border border-slate-700 bg-[#0B0F19]/80 px-2.5 py-1 text-[11px] font-medium text-slate-300">
+                <span className="whitespace-nowrap rounded-md border border-slate-700 bg-[#0B0F19]/80 px-2.5 py-1 text-[11px] font-medium text-slate-300">
                   Media de {halvesSummary.count}{' '}
                   {halvesSummary.count === 1 ? 'partido' : 'partidos'}
                 </span>
                 <span
-                  className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+                  className={`whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
                     halvesSummary.intensityPct >= 0
                       ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
                       : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
@@ -304,7 +304,7 @@ export function Progress({
                   type="button"
                   onClick={handleBatchReanalyzeMatches}
                   disabled={batchReanalyzing}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer sm:min-h-0 sm:w-auto"
                 >
                   {batchReanalyzing ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -341,36 +341,36 @@ export function Progress({
         {halvesSummary ? (
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
             {/* Media 1.ª Parte */}
-            <div className="rounded-xl border border-emerald-500/20 bg-[#0B0F19]/75 p-4">
-              <div className="flex items-center justify-between">
+            <div className="rounded-xl border border-emerald-500/20 bg-[#0B0F19]/75 p-3.5 sm:p-4">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-emerald-300">
                   Media 1.ª Parte
                 </span>
-                <span className="text-[11px] text-slate-400">
+                <span className="whitespace-nowrap text-[11px] text-slate-400">
                   {halvesSummary.first.duration_minutes} min medios
                 </span>
               </div>
-              <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
-                <div>
-                  <p className="text-[10px] text-slate-400">Distancia</p>
-                  <p className="mt-0.5 font-bold text-white">
+              <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4 sm:gap-2.5">
+                <div className="rounded-lg border border-slate-800/80 bg-[#131A2A]/70 p-2.5 sm:border-0 sm:bg-transparent sm:p-0">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 sm:normal-case sm:tracking-normal">Distancia</p>
+                  <p className="mt-0.5 whitespace-nowrap font-bold text-white">
                     {halvesSummary.first.distance_km.toFixed(2)} km
                   </p>
                 </div>
-                <div>
-                  <p className="text-[10px] text-slate-400">Ritmo</p>
-                  <p className="mt-0.5 font-bold text-emerald-300">
+                <div className="rounded-lg border border-slate-800/80 bg-[#131A2A]/70 p-2.5 sm:border-0 sm:bg-transparent sm:p-0">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 sm:normal-case sm:tracking-normal">Ritmo</p>
+                  <p className="mt-0.5 whitespace-nowrap font-bold text-emerald-300">
                     {halvesSummary.first.intensity_m_min.toFixed(1)} m/min
                   </p>
                 </div>
-                <div>
-                  <p className="text-[10px] text-slate-400">Sprints</p>
+                <div className="rounded-lg border border-slate-800/80 bg-[#131A2A]/70 p-2.5 sm:border-0 sm:bg-transparent sm:p-0">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 sm:normal-case sm:tracking-normal">Sprints</p>
                   <p className="mt-0.5 font-bold text-white">
                     {halvesSummary.first.sprints}
                   </p>
                 </div>
-                <div>
-                  <p className="text-[10px] text-slate-400">Balones</p>
+                <div className="rounded-lg border border-slate-800/80 bg-[#131A2A]/70 p-2.5 sm:border-0 sm:bg-transparent sm:p-0">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 sm:normal-case sm:tracking-normal">Balones</p>
                   <p className="mt-0.5 font-bold text-white">
                     {halvesSummary.first.balls_played}
                   </p>
@@ -379,23 +379,23 @@ export function Progress({
             </div>
 
             {/* Media 2.ª Parte con diferenciales respecto a 1.ª */}
-            <div className="rounded-xl border border-emerald-500/20 bg-[#0B0F19]/75 p-4">
-              <div className="flex items-center justify-between">
+            <div className="rounded-xl border border-emerald-500/20 bg-[#0B0F19]/75 p-3.5 sm:p-4">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-emerald-300">
                   Media 2.ª Parte
                 </span>
-                <span className="text-[11px] text-slate-400">
+                <span className="whitespace-nowrap text-[11px] text-slate-400">
                   {halvesSummary.second.duration_minutes} min medios
                 </span>
               </div>
-              <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs">
-                <div>
-                  <p className="text-[10px] text-slate-400">Distancia</p>
-                  <p className="mt-0.5 font-bold text-white">
+              <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4 sm:gap-2.5">
+                <div className="rounded-lg border border-slate-800/80 bg-[#131A2A]/70 p-2.5 sm:border-0 sm:bg-transparent sm:p-0">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 sm:normal-case sm:tracking-normal">Distancia</p>
+                  <p className="mt-0.5 whitespace-nowrap font-bold text-white">
                     {halvesSummary.second.distance_km.toFixed(2)} km
                   </p>
                   <span
-                    className={`mt-1 inline-block text-[10px] font-semibold ${
+                    className={`mt-1 inline-block whitespace-nowrap text-[10px] font-semibold ${
                       halvesSummary.diff.distance_km >= 0
                         ? 'text-emerald-400'
                         : 'text-rose-400'
@@ -405,13 +405,13 @@ export function Progress({
                     {halvesSummary.diff.distance_km.toFixed(2)} km
                   </span>
                 </div>
-                <div>
-                  <p className="text-[10px] text-slate-400">Ritmo</p>
-                  <p className="mt-0.5 font-bold text-emerald-300">
+                <div className="rounded-lg border border-slate-800/80 bg-[#131A2A]/70 p-2.5 sm:border-0 sm:bg-transparent sm:p-0">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 sm:normal-case sm:tracking-normal">Ritmo</p>
+                  <p className="mt-0.5 whitespace-nowrap font-bold text-emerald-300">
                     {halvesSummary.second.intensity_m_min.toFixed(1)} m/min
                   </p>
                   <span
-                    className={`mt-1 inline-block text-[10px] font-semibold ${
+                    className={`mt-1 inline-block whitespace-nowrap text-[10px] font-semibold ${
                       halvesSummary.diff.intensity_m_min >= 0
                         ? 'text-emerald-400'
                         : 'text-rose-400'
@@ -421,13 +421,13 @@ export function Progress({
                     {halvesSummary.diff.intensity_m_min.toFixed(1)} m/min
                   </span>
                 </div>
-                <div>
-                  <p className="text-[10px] text-slate-400">Sprints</p>
+                <div className="rounded-lg border border-slate-800/80 bg-[#131A2A]/70 p-2.5 sm:border-0 sm:bg-transparent sm:p-0">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 sm:normal-case sm:tracking-normal">Sprints</p>
                   <p className="mt-0.5 font-bold text-white">
                     {halvesSummary.second.sprints}
                   </p>
                   <span
-                    className={`mt-1 inline-block text-[10px] font-semibold ${
+                    className={`mt-1 inline-block whitespace-nowrap text-[10px] font-semibold ${
                       halvesSummary.diff.sprints >= 0
                         ? 'text-emerald-400'
                         : 'text-rose-400'
@@ -437,13 +437,13 @@ export function Progress({
                     {halvesSummary.diff.sprints.toFixed(1)}
                   </span>
                 </div>
-                <div>
-                  <p className="text-[10px] text-slate-400">Balones</p>
+                <div className="rounded-lg border border-slate-800/80 bg-[#131A2A]/70 p-2.5 sm:border-0 sm:bg-transparent sm:p-0">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 sm:normal-case sm:tracking-normal">Balones</p>
                   <p className="mt-0.5 font-bold text-white">
                     {halvesSummary.second.balls_played}
                   </p>
                   <span
-                    className={`mt-1 inline-block text-[10px] font-semibold ${
+                    className={`mt-1 inline-block whitespace-nowrap text-[10px] font-semibold ${
                       halvesSummary.diff.balls_played >= 0
                         ? 'text-emerald-400'
                         : 'text-rose-400'
@@ -484,10 +484,10 @@ export function Progress({
       />
 
       {/* Récords Históricos */}
-      <div className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-4 sm:p-5">
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 sm:mb-4">
           <div className="flex items-center gap-2">
-            <Trophy className="h-5 w-5 text-[#F59E0B]" />
+            <Trophy className="h-5 w-5 shrink-0 text-[#F59E0B]" />
             <h3 className="text-base font-semibold text-white">
               Salón de Récords Personales
             </h3>
@@ -498,23 +498,23 @@ export function Progress({
             </span>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
           {recordCards.map((rec) => (
             <div
               key={rec.label}
-              className="rounded-xl border border-slate-800 bg-[#0B0F19]/70 p-3.5"
+              className="rounded-xl border border-slate-800 bg-[#0B0F19]/70 p-3 sm:p-3.5"
             >
-              <p className="text-xs text-slate-400">{rec.label}</p>
-              <p className={`mt-1 text-xl font-bold ${rec.accent}`}>{rec.value}</p>
+              <p className="truncate text-[11px] text-slate-400 sm:text-xs">{rec.label}</p>
+              <p className={`mt-1 whitespace-nowrap text-lg font-bold sm:text-xl ${rec.accent}`}>{rec.value}</p>
               <p className="mt-1 truncate text-[11px] text-slate-500">{rec.sub}</p>
             </div>
           ))}
         </div>
       </div>
 
-      {/* Tabla resumen mensual */}
-      <div className="overflow-x-auto rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      {/* Desglose por Mes: tarjetas en móvil + tabla en desktop */}
+      <div className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-4 sm:p-5">
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 sm:mb-4">
           <h3 className="text-base font-semibold text-white">
             Desglose por Mes
           </h3>
@@ -524,32 +524,71 @@ export function Progress({
             </span>
           )}
         </div>
-        <table className="w-full text-left text-sm">
-          <thead>
-            <tr className="border-b border-slate-800 text-xs uppercase text-slate-400">
-              <th className="pb-3 pr-4">Mes</th>
-              <th className="pb-3 pr-4">Sesiones</th>
-              <th className="pb-3 pr-4">Workload Medio</th>
-              <th className="pb-3 pr-4">Distancia Media</th>
-              <th className="pb-3 pr-4">Sprints Medios</th>
-              <th className="pb-3">Vel. Máx Media</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800/60">
-            {monthly.map((m) => (
-              <tr key={m.month} className="text-slate-300">
-                <td className="py-3 pr-4 font-medium text-white">{m.label}</td>
-                <td className="py-3 pr-4">{m.sessionsCount}</td>
-                <td className="py-3 pr-4 font-semibold text-[#10B981]">
-                  {m.avgWorkload} pts
-                </td>
-                <td className="py-3 pr-4">{m.avgDistanceKm} km</td>
-                <td className="py-3 pr-4">{m.avgSprints}</td>
-                <td className="py-3 text-[#F59E0B]">{m.avgMaxSpeedKmh} km/h</td>
+
+        {/* Móvil (< sm): tarjetas compactas por mes */}
+        <div className="space-y-2.5 sm:hidden">
+          {monthly.map((m) => (
+            <div
+              key={`mob-month-${m.month}`}
+              className="rounded-xl border border-slate-800/90 bg-[#0B0F19]/75 p-3"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-slate-800/70 pb-2">
+                <span className="text-sm font-semibold text-white">{m.label}</span>
+                <span className="rounded-md bg-slate-800/90 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+                  {m.sessionsCount} {m.sessionsCount === 1 ? 'sesión' : 'sesiones'}
+                </span>
+              </div>
+              <div className="mt-2.5 grid grid-cols-2 gap-2 text-xs">
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-slate-500">Workload</p>
+                  <p className="mt-0.5 font-semibold text-[#10B981]">{m.avgWorkload} pts</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-slate-500">Distancia</p>
+                  <p className="mt-0.5 font-semibold text-white">{m.avgDistanceKm} km</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-slate-500">Sprints</p>
+                  <p className="mt-0.5 font-semibold text-slate-200">{m.avgSprints}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-slate-500">Vel. Máx</p>
+                  <p className="mt-0.5 font-semibold text-[#F59E0B]">{m.avgMaxSpeedKmh} km/h</p>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Desktop (>= sm): tabla completa */}
+        <div className="hidden overflow-x-auto sm:block">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                <th className="pb-3 pr-4">Mes</th>
+                <th className="pb-3 pr-4">Sesiones</th>
+                <th className="pb-3 pr-4">Workload Medio</th>
+                <th className="pb-3 pr-4">Distancia Media</th>
+                <th className="pb-3 pr-4">Sprints Medios</th>
+                <th className="pb-3">Vel. Máx Media</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {monthly.map((m) => (
+                <tr key={m.month} className="text-slate-300">
+                  <td className="py-3 pr-4 font-medium text-white">{m.label}</td>
+                  <td className="py-3 pr-4">{m.sessionsCount}</td>
+                  <td className="py-3 pr-4 font-semibold text-[#10B981]">
+                    {m.avgWorkload} pts
+                  </td>
+                  <td className="py-3 pr-4">{m.avgDistanceKm} km</td>
+                  <td className="py-3 pr-4">{m.avgSprints}</td>
+                  <td className="py-3 text-[#F59E0B]">{m.avgMaxSpeedKmh} km/h</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

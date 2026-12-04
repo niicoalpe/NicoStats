@@ -25,7 +25,6 @@ import {
   TrendingDown,
   Trophy,
   AlertTriangle,
-  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -37,11 +36,6 @@ import {
   Tooltip,
   CartesianGrid,
 } from 'recharts';
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import {
-  extractFunctionErrorMessage,
-  saveFootbarStatus,
-} from '../lib/footbar';
 import { useGoals, normalizeGoal } from '../hooks/useGoals';
 import { MetricsModeToggle } from '../components/MetricsModeToggle';
 import {
@@ -156,10 +150,9 @@ export function Dashboard({
   metricsMode = 'real',
   onChangeMetricsMode,
   onAnalyzeSession,
-  onRefreshSessions,
+  syncingFootbar = false,
+  onSyncFootbar,
 }) {
-  const [syncing, setSyncing] = useState(false);
-  const [syncNotice, setSyncNotice] = useState(null);
   const [analyzingLatest, setAnalyzingLatest] = useState(false);
   const [analyzeError, setAnalyzeError] = useState(null);
   const [aiViewPreference, setAiViewPreference] = useState(null);
@@ -170,6 +163,15 @@ export function Dashboard({
     error: goalsError,
     refreshGoals,
   } = useGoals(dataMode);
+
+  useEffect(() => {
+    const handleFootbarSynced = () => {
+      void refreshGoals();
+    };
+    window.addEventListener('nicostats-footbar-synced', handleFootbarSynced);
+    return () =>
+      window.removeEventListener('nicostats-footbar-synced', handleFootbarSynced);
+  }, [refreshGoals]);
 
   const effectiveSessions = useMemo(
     () => getEffectiveSessions(sessions, metricsMode),
@@ -248,125 +250,20 @@ export function Dashboard({
     }
   }, [latestSession?.id, onAnalyzeSession, analyzingLatest]);
 
-  const handleSyncFootbar = useCallback(async () => {
-    if (!isSupabaseConfigured || !supabase) {
-      setSyncNotice({
-        type: 'error',
-        title: 'Supabase no configurado',
-        message:
-          'Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY en tu archivo .env para sincronizar con Footbar.',
-      });
-      return;
-    }
-
-    setSyncing(true);
-    setSyncNotice(null);
-
-    // Capturamos los IDs actuales para estimar sesiones nuevas si la Edge Function no devuelve `imported`
-    const previousCount = sessions.length;
-
-    try {
-      const { data, error } = await supabase.functions.invoke('footbar-sync', {
-        method: 'POST',
-      });
-
-      if (error || !data?.ok) {
-        const message = await extractFunctionErrorMessage(
-          error,
-          data,
-          'No se pudieron sincronizar las sesiones desde Footbar.'
-        );
-        const requiresReauth =
-          Boolean(data?.requires_reauth) || error?.context?.status === 401;
-
-        if (requiresReauth) {
-          saveFootbarStatus({ connected: false });
-        }
-
-        setSyncNotice({
-          type: 'error',
-          title: 'Error de sincronización',
-          message,
-          requiresReauth,
-        });
-        return;
-      }
-
-      saveFootbarStatus({
-        connected: true,
-        lastSyncedAt: new Date().toISOString(),
-      });
-
-      let updatedCount = previousCount;
-      if (typeof onRefreshSessions === 'function') {
-        const refreshed = await onRefreshSessions('supabase');
-        if (Array.isArray(refreshed)) {
-          updatedCount = refreshed.length;
-        }
-      }
-      await refreshGoals();
-
-      const syncedTotal = Number(data.synced ?? 0);
-      const explicitImported =
-        data.imported ?? data.new_sessions ?? data.inserted ?? null;
-      const newSessionsCount =
-        explicitImported != null
-          ? Math.max(0, Number(explicitImported))
-          : Math.max(0, updatedCount - previousCount);
-
-      let summaryMessage;
-      if (newSessionsCount > 0) {
-        summaryMessage = `Se ${
-          newSessionsCount === 1
-            ? 'importó 1 sesión nueva'
-            : `importaron ${newSessionsCount} sesiones nuevas`
-        } desde Footbar${
-          syncedTotal > newSessionsCount
-            ? ` (${syncedTotal} sincronizadas en total).`
-            : '.'
-        }`;
-      } else if (syncedTotal > 0) {
-        summaryMessage = `Sin sesiones nuevas. Se actualizaron ${syncedTotal} ${
-          syncedTotal === 1 ? 'sesión existente' : 'sesiones existentes'
-        } desde Footbar.`;
-      } else {
-        summaryMessage =
-          data.message || 'No se encontraron sesiones nuevas en Footbar.';
-      }
-
-      setSyncNotice({
-        type: 'success',
-        title: 'Sincronización con Footbar completada',
-        message: summaryMessage,
-      });
-    } catch (err) {
-      setSyncNotice({
-        type: 'error',
-        title: 'Error inesperado',
-        message:
-          err instanceof Error
-            ? err.message
-            : 'Error inesperado al invocar footbar-sync.',
-      });
-    } finally {
-      setSyncing(false);
-    }
-  }, [sessions.length, onRefreshSessions, refreshGoals]);
-
   if (loading) {
     return (
-      <div className="space-y-6 animate-pulse">
+      <div className="space-y-4 sm:space-y-6 animate-pulse">
         <div className="flex items-center justify-between">
-          <div className="h-9 w-52 rounded-xl bg-[#131A2A]" />
-          <div className="h-10 w-48 rounded-xl bg-[#131A2A]" />
+          <div className="h-9 w-44 rounded-xl bg-[#131A2A]" />
+          <div className="hidden h-10 w-48 rounded-xl bg-[#131A2A] md:block" />
         </div>
         <div className="h-48 rounded-2xl bg-[#131A2A]" />
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
           {[...Array(4)].map((_, idx) => (
             <div key={idx} className="h-32 rounded-2xl bg-[#131A2A]" />
           ))}
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
           {[...Array(4)].map((_, idx) => (
             <div key={idx} className="h-28 rounded-2xl bg-[#131A2A]" />
           ))}
@@ -384,6 +281,7 @@ export function Dashboard({
     acwr.zone === 'no_data'
       ? 0
       : Math.min(100, Math.max(0, (acwr.ratio / 2.0) * 100));
+  const acwrLabelPct = Math.min(92, Math.max(8, acwrMarkerPct));
   const zoneStyle = ACWR_ZONE_STYLES[acwr.zone] || ACWR_ZONE_STYLES.no_data;
   const ZoneIcon = zoneStyle.icon;
 
@@ -477,77 +375,39 @@ export function Dashboard({
   ];
 
   return (
-    <div className="space-y-6">
-      {/* 1. Encabezado + Toggle Juego real/Sensor + Botón Sincronizar con Footbar */}
+    <div className="space-y-4 sm:space-y-6">
+      {/* 1. Encabezado + Toggle Juego real/Sensor + Botón Sincronizar con Footbar (desktop) */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-white">
+          <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
             Dashboard
           </h2>
-          <p className="text-sm text-slate-400">
+          <p className="text-xs text-slate-400 sm:text-sm">
             Análisis IA, forma física ACWR, récords personales, evolución mensual y objetivos activos.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
           <MetricsModeToggle
             metricsMode={metricsMode}
             onChangeMetricsMode={onChangeMetricsMode}
           />
 
-          <button
-            type="button"
-            onClick={handleSyncFootbar}
-            disabled={syncing}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#10B981] px-4 py-2.5 text-sm font-semibold text-[#0B0F19] shadow-lg shadow-[#10B981]/15 transition hover:bg-[#10B981]/90 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-          >
-            <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-            <span>
-              {syncing ? 'Sincronizando...' : 'Sincronizar con Footbar'}
-            </span>
-          </button>
+          {typeof onSyncFootbar === 'function' && (
+            <button
+              type="button"
+              onClick={onSyncFootbar}
+              disabled={syncingFootbar}
+              className="hidden items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#10B981] px-4 py-2.5 text-sm font-semibold text-[#0B0F19] shadow-lg shadow-[#10B981]/15 transition hover:bg-[#10B981]/90 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer md:inline-flex"
+            >
+              <RefreshCw className={`h-4 w-4 ${syncingFootbar ? 'animate-spin' : ''}`} />
+              <span>
+                {syncingFootbar ? 'Sincronizando...' : 'Sincronizar con Footbar'}
+              </span>
+            </button>
+          )}
         </div>
       </div>
-
-      {/* Notificación de sincronización */}
-      {syncNotice && (
-        <div
-          role="status"
-          className={`flex items-start justify-between gap-3 rounded-2xl border px-4 py-3.5 text-xs ${
-            syncNotice.type === 'success'
-              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
-              : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
-          }`}
-        >
-          <div className="flex items-start gap-2.5">
-            {syncNotice.type === 'success' ? (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-            ) : (
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-            )}
-            <div className="space-y-0.5">
-              <p className="font-semibold text-white">{syncNotice.title}</p>
-              <p>{syncNotice.message}</p>
-              {syncNotice.requiresReauth && (
-                <Link
-                  to="/ajustes"
-                  className="mt-1 inline-flex items-center font-semibold text-amber-300 underline underline-offset-2 hover:text-amber-200"
-                >
-                  Ir a Ajustes para reconectar Footbar →
-                </Link>
-              )}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSyncNotice(null)}
-            aria-label="Cerrar notificación"
-            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-800/70 hover:text-white cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
 
       {/* 1b. Tarjeta destacada: Último Análisis IA del Entrenador */}
       {latestSession && (() => {
@@ -635,15 +495,15 @@ export function Dashboard({
         ];
 
         return (
-          <section className="rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-[#131A2A] via-[#131A2A] to-emerald-950/20 p-5 sm:p-6">
+          <section className="rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-[#131A2A] via-[#131A2A] to-emerald-950/20 p-4 sm:p-6">
             {/* Cabecera con selector de vista + botón de re-analizar */}
             <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-400">
+                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-400">
                     <Brain className="h-4 w-4" />
                   </span>
-                  <h3 className="text-base font-semibold text-white">
+                  <h3 className="text-sm font-semibold text-white sm:text-base">
                     Último Análisis IA del Entrenador
                   </h3>
                   <span
@@ -674,19 +534,19 @@ export function Dashboard({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                 {ai && (
                   <div
                     role="tablist"
                     aria-label="Modo de vista del análisis IA"
-                    className="inline-flex items-center rounded-xl border border-slate-700/80 bg-[#0B0F19]/90 p-1 text-xs"
+                    className="grid w-full grid-cols-2 items-center gap-1 rounded-xl border border-slate-700/80 bg-[#0B0F19]/90 p-1 text-[11px] sm:inline-flex sm:w-auto sm:text-xs"
                   >
                     <button
                       type="button"
                       role="tab"
                       aria-selected={activeAiView === 'halves'}
                       onClick={() => setAiViewPreference('halves')}
-                      className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
+                      className={`flex min-h-[40px] items-center justify-center whitespace-nowrap rounded-lg px-2 py-1.5 font-semibold transition cursor-pointer sm:min-h-0 sm:px-3 ${
                         activeAiView === 'halves'
                           ? 'bg-emerald-500 text-[#0B0F19] shadow-sm'
                           : 'text-slate-300 hover:text-white'
@@ -699,7 +559,7 @@ export function Dashboard({
                       role="tab"
                       aria-selected={activeAiView === 'full'}
                       onClick={() => setAiViewPreference('full')}
-                      className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
+                      className={`flex min-h-[40px] items-center justify-center whitespace-nowrap rounded-lg px-2 py-1.5 font-semibold transition cursor-pointer sm:min-h-0 sm:px-3 ${
                         activeAiView === 'full'
                           ? 'bg-emerald-500 text-[#0B0F19] shadow-sm'
                           : 'text-slate-300 hover:text-white'
@@ -715,7 +575,7 @@ export function Dashboard({
                     type="button"
                     onClick={handleAnalyzeLatest}
                     disabled={analyzingLatest}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition disabled:opacity-60 cursor-pointer ${
+                    className={`inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition disabled:opacity-60 cursor-pointer sm:min-h-0 sm:w-auto ${
                       ai
                         ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
                         : 'bg-emerald-500 text-[#0B0F19] hover:bg-emerald-400'
@@ -752,11 +612,11 @@ export function Dashboard({
                 {/* VISTA 1: Por partes (1.ª y 2.ª) */}
                 {activeAiView === 'halves' ? (
                   latestHalves ? (
-                    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-3.5 sm:gap-4 lg:grid-cols-2">
                       {/* Tarjeta 1.ª Parte */}
-                      <div className="flex flex-col justify-between rounded-2xl border border-emerald-500/25 bg-[#0B0F19]/85 p-4 sm:p-5">
+                      <div className="flex flex-col justify-between rounded-2xl border border-emerald-500/25 bg-[#0B0F19]/85 p-3.5 sm:p-5">
                         <div>
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5 sm:pb-3">
                             <div className="flex items-center gap-2">
                               <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-500/15 text-xs font-bold text-emerald-300 border border-emerald-500/30">
                                 1.ª
@@ -765,41 +625,41 @@ export function Dashboard({
                                 1.ª Parte
                               </h4>
                             </div>
-                            <span className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#131A2A] px-2.5 py-1 text-[11px] font-medium text-slate-300">
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-800 bg-[#131A2A] px-2 py-1 text-[11px] font-medium text-slate-300 sm:px-2.5">
                               <Clock className="h-3 w-3 text-emerald-400" />
                               {latestHalves.first_half.time_range || '—'}
                             </span>
                           </div>
 
-                          <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                          <div className="mt-3 grid grid-cols-6 gap-2 sm:mt-3.5 sm:grid-cols-5 sm:gap-2.5">
+                            <div className="col-span-2 rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 sm:col-span-1">
                               <p className="text-[10px] uppercase tracking-wider text-slate-400">
                                 Tiempo
                               </p>
-                              <p className="mt-1 text-sm font-bold text-white">
+                              <p className="mt-1 whitespace-nowrap text-sm font-bold text-white">
                                 {latestHalves.first_half.duration_minutes} min
                               </p>
                             </div>
-                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                            <div className="col-span-2 rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 sm:col-span-1">
                               <p className="text-[10px] uppercase tracking-wider text-slate-400">
                                 Distancia
                               </p>
-                              <p className="mt-1 text-sm font-bold text-white">
+                              <p className="mt-1 whitespace-nowrap text-sm font-bold text-white">
                                 {latestHalves.first_half.distance_km.toFixed(2)} km
                               </p>
                             </div>
-                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                            <div className="col-span-2 rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 sm:col-span-1">
                               <p className="text-[10px] uppercase tracking-wider text-slate-400">
                                 Ritmo
                               </p>
-                              <p className="mt-1 text-sm font-bold text-emerald-300">
+                              <p className="mt-1 whitespace-nowrap text-sm font-bold text-emerald-300">
                                 {latestHalves.first_half.intensity_m_min.toFixed(1)}{' '}
                                 <span className="text-[10px] font-medium text-slate-400">
-                                  m/min
+                                  m/m
                                 </span>
                               </p>
                             </div>
-                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                            <div className="col-span-3 rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 sm:col-span-1">
                               <p className="text-[10px] uppercase tracking-wider text-slate-400">
                                 Sprints
                               </p>
@@ -807,7 +667,7 @@ export function Dashboard({
                                 {latestHalves.first_half.sprints}
                               </p>
                             </div>
-                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 col-span-2 sm:col-span-1">
+                            <div className="col-span-3 rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 sm:col-span-1">
                               <p className="text-[10px] uppercase tracking-wider text-slate-400">
                                 Balones
                               </p>
@@ -819,17 +679,17 @@ export function Dashboard({
                         </div>
 
                         {latestHalves.first_half.summary && (
-                          <div className="mt-3.5 rounded-xl border border-slate-800/90 bg-[#131A2A]/70 px-3.5 py-2.5 text-xs leading-relaxed text-slate-300">
+                          <div className="mt-3 rounded-xl border border-slate-800/90 bg-[#131A2A]/70 px-3 py-2.5 text-xs leading-relaxed text-slate-300 sm:mt-3.5 sm:px-3.5">
                             {latestHalves.first_half.summary}
                           </div>
                         )}
                       </div>
 
                       {/* Tarjeta 2.ª Parte con badges +/- respecto a la 1.ª */}
-                      <div className="flex flex-col justify-between rounded-2xl border border-emerald-500/25 bg-[#0B0F19]/85 p-4 sm:p-5">
+                      <div className="flex flex-col justify-between rounded-2xl border border-emerald-500/25 bg-[#0B0F19]/85 p-3.5 sm:p-5">
                         <div>
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
-                            <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5 sm:pb-3">
+                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                               <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-500/15 text-xs font-bold text-emerald-300 border border-emerald-500/30">
                                 2.ª
                               </span>
@@ -837,7 +697,7 @@ export function Dashboard({
                                 2.ª Parte
                               </h4>
                               <span
-                                className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${diffPillClass(
+                                className={`whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-semibold ${diffPillClass(
                                   latestHalves.diff.pace_change_pct
                                 )}`}
                               >
@@ -849,22 +709,22 @@ export function Dashboard({
                                 ritmo
                               </span>
                             </div>
-                            <span className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#131A2A] px-2.5 py-1 text-[11px] font-medium text-slate-300">
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-800 bg-[#131A2A] px-2 py-1 text-[11px] font-medium text-slate-300 sm:px-2.5">
                               <Clock className="h-3 w-3 text-emerald-400" />
                               {latestHalves.second_half.time_range || '—'}
                             </span>
                           </div>
 
-                          <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                          <div className="mt-3 grid grid-cols-6 gap-2 sm:mt-3.5 sm:grid-cols-5 sm:gap-2.5">
+                            <div className="col-span-2 rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 sm:col-span-1">
                               <p className="text-[10px] uppercase tracking-wider text-slate-400">
                                 Tiempo
                               </p>
-                              <p className="mt-1 text-sm font-bold text-white">
+                              <p className="mt-1 whitespace-nowrap text-sm font-bold text-white">
                                 {latestHalves.second_half.duration_minutes} min
                               </p>
                               <span
-                                className={`mt-1 inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${diffPillClass(
+                                className={`mt-1 inline-block whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-semibold ${diffPillClass(
                                   latestHalves.diff.duration_minutes
                                 )}`}
                               >
@@ -875,15 +735,15 @@ export function Dashboard({
                                 )}
                               </span>
                             </div>
-                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                            <div className="col-span-2 rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 sm:col-span-1">
                               <p className="text-[10px] uppercase tracking-wider text-slate-400">
                                 Distancia
                               </p>
-                              <p className="mt-1 text-sm font-bold text-white">
+                              <p className="mt-1 whitespace-nowrap text-sm font-bold text-white">
                                 {latestHalves.second_half.distance_km.toFixed(2)} km
                               </p>
                               <span
-                                className={`mt-1 inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${diffPillClass(
+                                className={`mt-1 inline-block whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-semibold ${diffPillClass(
                                   latestHalves.diff.distance_km
                                 )}`}
                               >
@@ -894,18 +754,18 @@ export function Dashboard({
                                 )}
                               </span>
                             </div>
-                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
+                            <div className="col-span-2 rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 sm:col-span-1">
                               <p className="text-[10px] uppercase tracking-wider text-slate-400">
                                 Ritmo
                               </p>
-                              <p className="mt-1 text-sm font-bold text-emerald-300">
+                              <p className="mt-1 whitespace-nowrap text-sm font-bold text-emerald-300">
                                 {latestHalves.second_half.intensity_m_min.toFixed(1)}{' '}
                                 <span className="text-[10px] font-medium text-slate-400">
-                                  m/min
+                                  m/m
                                 </span>
                               </p>
                               <span
-                                className={`mt-1 inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${diffPillClass(
+                                className={`mt-1 inline-block whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-semibold ${diffPillClass(
                                   latestHalves.diff.intensity_m_min
                                 )}`}
                               >
@@ -915,30 +775,34 @@ export function Dashboard({
                                 )}
                               </span>
                             </div>
-                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5">
-                              <p className="text-[10px] uppercase tracking-wider text-slate-400">
-                                Sprints
-                              </p>
-                              <p className="mt-1 text-sm font-bold text-white">
-                                {latestHalves.second_half.sprints}
-                              </p>
+                            <div className="col-span-3 flex items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 sm:col-span-1 sm:block">
+                              <div>
+                                <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                                  Sprints
+                                </p>
+                                <p className="mt-1 text-sm font-bold text-white">
+                                  {latestHalves.second_half.sprints}
+                                </p>
+                              </div>
                               <span
-                                className={`mt-1 inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${diffPillClass(
+                                className={`inline-block whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-semibold sm:mt-1 ${diffPillClass(
                                   latestHalves.diff.sprints
                                 )}`}
                               >
                                 {formatSignedDiff(latestHalves.diff.sprints, 0)}
                               </span>
                             </div>
-                            <div className="rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 col-span-2 sm:col-span-1">
-                              <p className="text-[10px] uppercase tracking-wider text-slate-400">
-                                Balones
-                              </p>
-                              <p className="mt-1 text-sm font-bold text-white">
-                                {latestHalves.second_half.balls_played}
-                              </p>
+                            <div className="col-span-3 flex items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-[#131A2A]/80 p-2.5 sm:col-span-1 sm:block">
+                              <div>
+                                <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                                  Balones
+                                </p>
+                                <p className="mt-1 text-sm font-bold text-white">
+                                  {latestHalves.second_half.balls_played}
+                                </p>
+                              </div>
                               <span
-                                className={`mt-1 inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${diffPillClass(
+                                className={`inline-block whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-semibold sm:mt-1 ${diffPillClass(
                                   latestHalves.diff.balls_played
                                 )}`}
                               >
@@ -952,7 +816,7 @@ export function Dashboard({
                         </div>
 
                         {latestHalves.second_half.summary && (
-                          <div className="mt-3.5 rounded-xl border border-slate-800/90 bg-[#131A2A]/70 px-3.5 py-2.5 text-xs leading-relaxed text-slate-300">
+                          <div className="mt-3 rounded-xl border border-slate-800/90 bg-[#131A2A]/70 px-3 py-2.5 text-xs leading-relaxed text-slate-300 sm:mt-3.5 sm:px-3.5">
                             {latestHalves.second_half.summary}
                           </div>
                         )}
@@ -980,12 +844,12 @@ export function Dashboard({
                     {fullMatchStats.map((stat) => (
                       <div
                         key={stat.label}
-                        className="rounded-xl border border-slate-800/90 bg-[#0B0F19]/80 px-3 py-2.5"
+                        className="rounded-xl border border-slate-800/90 bg-[#0B0F19]/80 px-2.5 py-2 sm:px-3 sm:py-2.5"
                       >
                         <p className="truncate text-[10px] uppercase tracking-wider text-slate-400">
                           {stat.label}
                         </p>
-                        <p className={`mt-1 text-sm font-bold ${stat.accent}`}>
+                        <p className={`mt-1 whitespace-nowrap text-xs font-bold sm:text-sm ${stat.accent}`}>
                           {stat.value}
                         </p>
                       </div>
@@ -1108,11 +972,11 @@ export function Dashboard({
       })()}
 
       {/* 2. Tarjeta de Forma Física (ACWR) */}
-      <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5 sm:p-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+      <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-4 sm:p-6">
+        <div className="flex flex-col gap-3.5 lg:flex-row lg:items-start lg:justify-between">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <Activity className="h-5 w-5 text-[#10B981]" />
+              <Activity className="h-5 w-5 shrink-0 text-[#10B981]" />
               <h3 className="text-base font-semibold text-white">
                 Forma Física (Ratio ACWR)
               </h3>
@@ -1122,53 +986,53 @@ export function Dashboard({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="rounded-xl border border-slate-800 bg-[#0B0F19]/80 px-3 py-1.5 text-xs">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
+            <div className="rounded-xl border border-slate-800 bg-[#0B0F19]/80 px-2.5 py-1.5 text-[11px] sm:px-3 sm:text-xs">
               <span className="text-slate-400">Aguda (7d): </span>
-              <span className="font-semibold text-white">
+              <span className="whitespace-nowrap font-semibold text-white">
                 {acwr.acuteLoad} pts
               </span>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-[#0B0F19]/80 px-3 py-1.5 text-xs">
+            <div className="rounded-xl border border-slate-800 bg-[#0B0F19]/80 px-2.5 py-1.5 text-[11px] sm:px-3 sm:text-xs">
               <span className="text-slate-400">
                 {acwr.isCalibrating
                   ? `Base (${acwr.activeWeeks} ${acwr.activeWeeks === 1 ? 'sem.' : 'sems.'}): `
-                  : 'Crónica (28d/sem): '}
+                  : 'Crónica (28d): '}
               </span>
-              <span className="font-semibold text-white">
+              <span className="whitespace-nowrap font-semibold text-white">
                 {acwr.chronicLoadWeeklyAvg} pts
               </span>
             </div>
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${zoneStyle.badge}`}
+              className={`col-span-2 inline-flex w-fit items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold sm:col-span-1 ${zoneStyle.badge}`}
             >
-              <ZoneIcon className="h-3.5 w-3.5" />
+              <ZoneIcon className="h-3.5 w-3.5 shrink-0" />
               {acwr.zoneLabel}
             </span>
           </div>
         </div>
 
         {/* Ratio numérico + Barra visual de 4 zonas */}
-        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-center">
+        <div className="mt-5 grid grid-cols-1 gap-4 sm:mt-6 sm:gap-6 lg:grid-cols-12 lg:items-center">
           <div className="flex items-baseline gap-2 lg:col-span-3">
-            <span className={`text-4xl font-extrabold tracking-tight ${zoneStyle.text}`}>
+            <span className={`text-3xl font-extrabold tracking-tight sm:text-4xl ${zoneStyle.text}`}>
               {acwr.zone === 'no_data' ? '—' : acwr.ratio.toFixed(2)}
             </span>
-            <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400 sm:text-xs">
               {acwr.isCalibrating ? 'referencia inicial' : 'ratio 7d / 28d'}
             </span>
           </div>
 
           <div className="lg:col-span-9">
             {/* Marcador flotante */}
-            <div className="relative pt-7 pb-6">
+            <div className="relative pt-7 pb-5 sm:pb-6">
               {acwr.zone !== 'no_data' && (
                 <div
                   className="absolute top-0 -translate-x-1/2 transition-all duration-500"
-                  style={{ left: `${acwrMarkerPct}%` }}
+                  style={{ left: `${acwrLabelPct}%` }}
                 >
                   <div className="flex flex-col items-center">
-                    <span className="rounded-md border border-slate-700 bg-[#0B0F19] px-2 py-0.5 text-[11px] font-bold text-white shadow-md">
+                    <span className="rounded-md border border-slate-700 bg-[#0B0F19] px-2 py-0.5 text-[11px] font-bold tabular-nums text-white shadow-md">
                       {acwr.ratio.toFixed(2)}
                     </span>
                     <span className="h-1.5 w-0.5 bg-white/80" />
@@ -1213,15 +1077,15 @@ export function Dashboard({
               )}
 
               {/* Escala numérica alineada con los cortes */}
-              <div className="relative mt-2 h-4 text-[11px] font-medium text-slate-400">
+              <div className="relative mt-2 h-4 text-[10px] font-medium tabular-nums text-slate-400 sm:text-[11px]">
                 <span className="absolute left-0">0.0</span>
                 <span className="absolute -translate-x-1/2 text-sky-400" style={{ left: '40%' }}>
                   0.8
                 </span>
-                <span className="absolute -translate-x-1/2 text-emerald-400" style={{ left: '65%' }}>
+                <span className="absolute -translate-x-1/2 text-emerald-400" style={{ left: '63%' }}>
                   1.3
                 </span>
-                <span className="absolute -translate-x-1/2 text-amber-400" style={{ left: '75%' }}>
+                <span className="absolute -translate-x-1/2 text-amber-400" style={{ left: '77%' }}>
                   1.5
                 </span>
                 <span className="absolute right-0 text-rose-400">2.0+</span>
@@ -1229,7 +1093,7 @@ export function Dashboard({
             </div>
 
             {/* Leyenda compacta */}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400 sm:gap-x-4">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-sky-500" />
                 Infraentrenamiento
@@ -1252,7 +1116,7 @@ export function Dashboard({
 
         {/* Recomendación de carga */}
         <div
-          className={`mt-5 flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs leading-relaxed ${zoneStyle.box}`}
+          className={`mt-4 flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed sm:mt-5 sm:py-3 ${zoneStyle.box}`}
         >
           <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
           <p>{acwr.recommendation}</p>
@@ -1261,50 +1125,50 @@ export function Dashboard({
 
       {/* 3. Tarjetas de Récords Personales */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Trophy className="h-5 w-5 text-[#F59E0B]" />
+            <Trophy className="h-5 w-5 shrink-0 text-[#F59E0B]" />
             <h3 className="text-base font-semibold text-white">
               Récords Personales
             </h3>
           </div>
-          <span className="text-xs text-slate-400">
-            Histórico de {sessions.length} sesiones
+          <span className="whitespace-nowrap text-[11px] text-slate-400 sm:text-xs">
+            {sessions.length} sesiones
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
           {personalRecordCards.map((rec) => {
             const Icon = rec.icon;
             return (
               <div
                 key={rec.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-800/80 bg-[#131A2A] p-4 transition-colors hover:border-slate-700/80"
+                className="flex flex-col justify-between rounded-2xl border border-slate-800/80 bg-[#131A2A] p-3.5 transition-colors hover:border-slate-700/80 sm:p-4"
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
+                <div className="flex items-start justify-between gap-2 sm:gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-medium uppercase leading-tight tracking-wider text-slate-400 sm:text-xs">
                       {rec.title}
                     </p>
-                    <div className="mt-2 flex items-baseline gap-1.5">
-                      <span className={`text-2xl font-bold tracking-tight ${rec.valueClass}`}>
+                    <div className="mt-1.5 flex items-baseline gap-1 sm:mt-2 sm:gap-1.5">
+                      <span className={`text-xl font-bold tracking-tight sm:text-2xl ${rec.valueClass}`}>
                         {rec.value}
                       </span>
                       {rec.unit && (
-                        <span className="text-xs font-medium text-slate-400">
+                        <span className="text-[11px] font-medium text-slate-400 sm:text-xs">
                           {rec.unit}
                         </span>
                       )}
                     </div>
                   </div>
-                  <div className={`rounded-xl border p-2.5 ${rec.iconClasses}`}>
-                    <Icon className="h-5 w-5" />
+                  <div className={`shrink-0 rounded-xl border p-2 sm:p-2.5 ${rec.iconClasses}`}>
+                    <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
                   </div>
                 </div>
 
-                <div className="mt-4 space-y-1 border-t border-slate-800/80 pt-3 text-xs">
+                <div className="mt-3 space-y-1 border-t border-slate-800/80 pt-2.5 text-[11px] sm:mt-4 sm:pt-3 sm:text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500">Rival</span>
+                    <span className="shrink-0 text-slate-500">Rival</span>
                     <span
                       className="truncate font-medium text-slate-200"
                       title={rec.opponent}
@@ -1313,8 +1177,8 @@ export function Dashboard({
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500">Fecha</span>
-                    <span className="text-slate-400">
+                    <span className="shrink-0 text-slate-500">Fecha</span>
+                    <span className="truncate text-slate-400">
                       {rec.date ? formatShortDateEs(rec.date) : 'Sin registro'}
                     </span>
                   </div>
@@ -1326,8 +1190,8 @@ export function Dashboard({
       </section>
 
       {/* 4. Resumen del Mes Actual vs Mes Anterior */}
-      <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5">
-        <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+      <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-4 sm:p-5">
+        <div className="mb-3.5 flex flex-col gap-1.5 sm:mb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="text-base font-semibold text-white">
               Resumen Mensual: {monthComparison.currentLabel} vs{' '}
@@ -1343,35 +1207,35 @@ export function Dashboard({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">
           {monthlyComparisonCards.map((item) => {
             const Icon = item.icon;
             return (
               <div
                 key={item.id}
-                className="rounded-xl border border-slate-800/90 bg-[#0B0F19]/75 p-4"
+                className="rounded-xl border border-slate-800/90 bg-[#0B0F19]/75 p-3 sm:p-4"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-slate-400">
-                    <Icon className="h-3.5 w-3.5 text-slate-400" />
-                    {item.label}
+                <div className="flex flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400 sm:text-xs">
+                    <Icon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    <span className="leading-tight">{item.label}</span>
                   </span>
                   <DeltaBadge delta={item.delta} />
                 </div>
 
-                <div className="mt-2.5 flex items-baseline gap-1.5">
-                  <span className="text-2xl font-bold tracking-tight text-white">
+                <div className="mt-2 flex items-baseline gap-1 sm:mt-2.5 sm:gap-1.5">
+                  <span className="text-xl font-bold tracking-tight text-white sm:text-2xl">
                     {item.current}
                   </span>
                   {item.unit && (
-                    <span className="text-xs font-medium text-slate-400">
+                    <span className="text-[11px] font-medium text-slate-400 sm:text-xs">
                       {item.unit}
                     </span>
                   )}
                 </div>
 
-                <p className="mt-1.5 text-[11px] text-slate-500">
-                  Mes anterior ({monthComparison.previousLabel}):{' '}
+                <p className="mt-1.5 truncate text-[10px] text-slate-500 sm:text-[11px]">
+                  Ant. ({monthComparison.previousLabel}):{' '}
                   <span className="font-medium text-slate-300">
                     {item.previous}
                   </span>
@@ -1383,9 +1247,9 @@ export function Dashboard({
       </section>
 
       {/* 5. Objetivos Activos (tabla `goals`) + Tendencia Recharts */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
         {/* Objetivos Activos */}
-        <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5 lg:col-span-5">
+        <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-4 sm:p-5 lg:col-span-5">
           <div className="mb-4 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Target className="h-5 w-5 text-[#10B981]" />
@@ -1489,7 +1353,7 @@ export function Dashboard({
         </section>
 
         {/* Gráfico Recharts de Workload Score */}
-        <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-5 lg:col-span-7 flex flex-col">
+        <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-4 sm:p-5 lg:col-span-7 flex flex-col">
           <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h3 className="text-base font-semibold text-white">
@@ -1507,12 +1371,12 @@ export function Dashboard({
             </div>
           </div>
 
-          <div className="h-64 w-full flex-1 min-h-[240px]">
+          <div className="h-56 w-full flex-1 min-h-[220px] sm:h-64 sm:min-h-[240px]">
             {chartData.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart
                   data={chartData}
-                  margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
+                  margin={{ top: 10, right: 8, left: -16, bottom: 2 }}
                 >
                   <defs>
                     <linearGradient id="workloadGrad" x1="0" y1="0" x2="0" y2="1">
@@ -1528,17 +1392,21 @@ export function Dashboard({
                   <XAxis
                     dataKey="date"
                     stroke="#64748B"
-                    fontSize={12}
+                    fontSize={10}
                     tickLine={false}
                     axisLine={false}
+                    interval="preserveStartEnd"
+                    minTickGap={16}
                   />
                   <YAxis
                     stroke="#64748B"
-                    fontSize={12}
+                    fontSize={10}
                     tickLine={false}
                     axisLine={false}
+                    width={36}
                   />
                   <Tooltip
+                    wrapperStyle={{ zIndex: 20, maxWidth: '85vw' }}
                     contentStyle={{
                       backgroundColor: '#0B0F19',
                       borderColor: '#334155',

@@ -1,15 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import React from 'react';
+import { NavLink, Link } from 'react-router-dom';
 import {
   LayoutDashboard,
   CalendarDays,
   TrendingUp,
   Settings,
-  Activity,
   Database,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
+  X,
 } from 'lucide-react';
-
-const PROFILE_PHOTO_STORAGE_KEY = 'nicostats_profile_photo';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
@@ -18,84 +19,29 @@ const NAV_ITEMS = [
   { to: '/ajustes', label: 'Ajustes', icon: Settings },
 ];
 
-function getStoredProfilePhoto() {
-  try {
-    return localStorage.getItem(PROFILE_PHOTO_STORAGE_KEY) || null;
-  } catch {
-    return null;
-  }
-}
-
-function BrandAvatar({ sizeClass, roundedClass, iconClass }) {
-  const [customPhoto, setCustomPhoto] = useState(getStoredProfilePhoto);
-  const [customFailed, setCustomFailed] = useState(false);
-  const [defaultFailed, setDefaultFailed] = useState(false);
-
-  useEffect(() => {
-    const syncPhoto = () => {
-      setCustomPhoto(getStoredProfilePhoto());
-      setCustomFailed(false);
-      setDefaultFailed(false);
-    };
-
-    const handleStorage = (event) => {
-      if (!event.key || event.key === PROFILE_PHOTO_STORAGE_KEY) {
-        syncPhoto();
-      }
-    };
-
-    window.addEventListener('profile-photo-updated', syncPhoto);
-    window.addEventListener('storage', handleStorage);
-    return () => {
-      window.removeEventListener('profile-photo-updated', syncPhoto);
-      window.removeEventListener('storage', handleStorage);
-    };
-  }, []);
-
-  const showCustom = Boolean(customPhoto) && !customFailed;
-  const showDefault = !showCustom && !defaultFailed;
-
+export function Layout({
+  children,
+  dataSource,
+  syncingFootbar = false,
+  onSyncFootbar,
+  syncNotice = null,
+  onDismissSyncNotice,
+}) {
   return (
-    <div
-      className={`flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden ${roundedClass} bg-[#10B981]/15 border border-[#10B981]/30 text-[#10B981]`}
-    >
-      {showCustom ? (
-        <img
-          src={customPhoto}
-          alt="Foto de perfil"
-          onError={() => setCustomFailed(true)}
-          className="h-full w-full object-cover"
-        />
-      ) : showDefault ? (
-        <img
-          src="/avatar.png"
-          alt="Foto de perfil"
-          onError={() => setDefaultFailed(true)}
-          className="h-full w-full object-cover"
-        />
-      ) : (
-        <Activity className={iconClass} />
-      )}
-    </div>
-  );
-}
-
-export function Layout({ children, dataSource }) {
-  return (
-    <div className="min-h-screen bg-[#0B0F19] text-slate-100 md:flex">
+    <div className="min-h-screen overflow-x-hidden bg-[#0B0F19] text-slate-100 md:flex">
       {/* Sidebar en escritorio */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-slate-800/80 bg-[#131A2A]/95">
         <div className="flex items-center gap-3 px-6 py-5 border-b border-slate-800/80">
-          <BrandAvatar
-            sizeClass="h-10 w-10"
-            roundedClass="rounded-xl"
-            iconClass="h-5 w-5"
+          <img
+            src="/image_5.png"
+            alt="Footbar Personal Analytics"
+            className="h-10 w-10 shrink-0 rounded-xl object-cover"
           />
-          <div>
-            <h1 className="text-sm font-bold tracking-tight text-white">
+          <div className="min-w-0">
+            <h1 className="truncate text-sm font-bold tracking-tight text-white">
               Footbar
             </h1>
-            <p className="text-[11px] font-medium text-[#10B981]">
+            <p className="truncate text-[11px] font-medium text-[#10B981]">
               Personal Analytics
             </p>
           </div>
@@ -138,51 +84,100 @@ export function Layout({ children, dataSource }) {
         </div>
       </aside>
 
-      {/* Cabecera móvil */}
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-800/80 bg-[#0B0F19]/90 px-4 py-3 backdrop-blur-md md:hidden">
-        <div className="flex items-center gap-2.5">
-          <BrandAvatar
-            sizeClass="h-8 w-8"
-            roundedClass="rounded-lg"
-            iconClass="h-4 w-4"
+      {/* Cabecera móvil compacta */}
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0B0F19]/85 px-3.5 py-2.5 backdrop-blur-xl md:hidden">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <img
+            src="/image_5.png"
+            alt="Footbar Personal Analytics"
+            className="h-9 w-9 shrink-0 rounded-xl object-cover"
           />
-          <div>
-            <span className="text-sm font-bold text-white">Footbar Analytics</span>
+          <div className="min-w-0 leading-tight">
+            <p className="truncate text-sm font-bold tracking-tight text-white">
+              Footbar
+            </p>
+            <p className="truncate text-[10px] font-medium text-[#10B981]">
+              Personal Analytics
+            </p>
           </div>
         </div>
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${
-            dataSource === 'supabase'
-              ? 'bg-[#10B981]/15 text-[#10B981]'
-              : 'bg-[#F59E0B]/15 text-[#F59E0B]'
-          }`}
-        >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              dataSource === 'supabase' ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
-            }`}
-          />
-          {dataSource === 'supabase' ? 'Cloud' : 'Local'}
-        </span>
+
+        {typeof onSyncFootbar === 'function' && (
+          <button
+            type="button"
+            onClick={onSyncFootbar}
+            disabled={syncingFootbar}
+            className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#10B981] px-3 py-1.5 text-xs font-semibold text-[#0B0F19] shadow-md shadow-[#10B981]/15 transition active:scale-[0.98] hover:bg-[#10B981]/90 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 shrink-0 ${syncingFootbar ? 'animate-spin' : ''}`}
+            />
+            <span>{syncingFootbar ? 'Sincronizando...' : 'Sincronizar'}</span>
+          </button>
+        )}
       </header>
 
       {/* Contenido principal */}
-      <main className="flex-1 md:pl-64">
-        <div className="mx-auto max-w-6xl px-4 py-5 pb-24 md:px-8 md:py-8 md:pb-10">
+      <main className="min-w-0 flex-1 md:pl-64">
+        <div className="mx-auto max-w-6xl px-3.5 py-4 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] sm:px-4 sm:py-5 md:px-8 md:py-8 md:pb-10">
+          {syncNotice && (
+            <div
+              role="status"
+              className={`mb-4 flex items-start justify-between gap-3 rounded-2xl border px-3.5 py-3 text-xs sm:px-4 sm:py-3.5 ${
+                syncNotice.type === 'success'
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                  : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+              }`}
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                {syncNotice.type === 'success' ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                ) : (
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                )}
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-semibold text-white">{syncNotice.title}</p>
+                  <p className="break-words">{syncNotice.message}</p>
+                  {syncNotice.requiresReauth && (
+                    <Link
+                      to="/ajustes"
+                      className="mt-1 inline-flex items-center font-semibold text-amber-300 underline underline-offset-2 hover:text-amber-200"
+                    >
+                      Ir a Ajustes para reconectar Footbar →
+                    </Link>
+                  )}
+                </div>
+              </div>
+              {typeof onDismissSyncNotice === 'function' && (
+                <button
+                  type="button"
+                  onClick={onDismissSyncNotice}
+                  aria-label="Cerrar notificación"
+                  className="shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800/70 hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          )}
+
           {children}
         </div>
       </main>
 
-      {/* Barra de navegación inferior en pantallas pequeñas */}
-      <nav className="fixed bottom-0 inset-x-0 z-40 border-t border-slate-800/80 bg-[#131A2A]/95 backdrop-blur-md pb-safe md:hidden">
-        <div className="grid grid-cols-4">
+      {/* Barra de navegación inferior fija estilo PWA nativa */}
+      <nav
+        aria-label="Navegación principal"
+        className="fixed bottom-0 inset-x-0 z-40 border-t border-slate-800/80 bg-[#0B0F19]/85 backdrop-blur-xl pb-[env(safe-area-inset-bottom)] md:hidden"
+      >
+        <div className="grid grid-cols-4 px-1">
           {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
               end={to === '/'}
               className={({ isActive }) =>
-                `flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition-colors ${
+                `flex min-h-[56px] flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium transition-colors ${
                   isActive ? 'text-[#10B981]' : 'text-slate-400 hover:text-slate-200'
                 }`
               }
@@ -190,13 +185,13 @@ export function Layout({ children, dataSource }) {
               {({ isActive }) => (
                 <>
                   <div
-                    className={`rounded-full px-3 py-1 transition-colors ${
+                    className={`flex items-center justify-center rounded-full px-3.5 py-1 transition-colors ${
                       isActive ? 'bg-[#10B981]/15' : ''
                     }`}
                   >
                     <Icon className="h-5 w-5" />
                   </div>
-                  <span>{label}</span>
+                  <span className="leading-none">{label}</span>
                 </>
               )}
             </NavLink>

@@ -16,12 +16,14 @@ export interface NormalizedBlock {
   localTime: string;
   minutesOfDay: number;
   distanceMeters: number;
+  highIntensityMeters: number;
   sprints: number;
   ballsPlayed: number;
 }
 
 export interface NormalizedBlocksResult {
   blocks: NormalizedBlock[];
+  hasHighIntensitySeries: boolean;
   hasSprintsSeries: boolean;
   hasBallsSeries: boolean;
 }
@@ -29,6 +31,7 @@ export interface NormalizedBlocksResult {
 export interface PhaseStats {
   duration_minutes: number;
   distance_km: number;
+  high_intensity_km: number;
   intensity_m_min: number;
   sprints: number;
   balls_played: number;
@@ -47,6 +50,7 @@ export interface HalfSummary {
   time_range: string;
   duration_minutes: number;
   distance_km: number;
+  high_intensity_km: number;
   intensity_m_min: number;
   sprints: number;
   balls_played: number;
@@ -56,6 +60,7 @@ export interface HalfSummary {
 export interface HalvesComparisonDiff {
   duration_minutes: number;
   distance_km: number;
+  high_intensity_km: number;
   intensity_m_min: number;
   sprints: number;
   balls_played: number;
@@ -125,6 +130,8 @@ interface RawSeriesEntry {
   timestampMs: number | null;
   numericKey: number | null;
   value: number;
+  highIntensity: number;
+  hasHighIntensity: boolean;
   originalOrder: number;
 }
 
@@ -289,14 +296,14 @@ function extractNumericValue(rawVal: unknown): number | null {
   if (typeof rawVal === 'object' && !Array.isArray(rawVal)) {
     const rec = rawVal as Record<string, unknown>;
     const candidate =
-      rec.value ??
+      rec.sprints_count ??
+      rec.balls_played ??
       rec.distance ??
       rec.distance_m ??
+      rec.value ??
       rec.meters ??
       rec.count ??
       rec.sprints ??
-      rec.sprints_count ??
-      rec.balls_played ??
       rec.balls ??
       rec.y ??
       rec.total;
@@ -305,6 +312,34 @@ function extractNumericValue(rawVal: unknown): number | null {
     }
   }
   return null;
+}
+
+function extractDistanceBlockValues(
+  rawVal: unknown,
+): { value: number; highIntensity: number; hasHighIntensity: boolean } | null {
+  if (rawVal && typeof rawVal === 'object' && !Array.isArray(rawVal)) {
+    const rec = rawVal as Record<string, unknown>;
+    const hasZoneFields =
+      rec.low !== undefined || rec.normal !== undefined || rec.high !== undefined;
+    if (hasZoneFields) {
+      const low = Math.max(0, toFiniteNumber(rec.low, 0));
+      const normal = Math.max(0, toFiniteNumber(rec.normal, 0));
+      const high = Math.max(0, toFiniteNumber(rec.high, 0));
+      return {
+        value: low + normal + high,
+        highIntensity: high,
+        hasHighIntensity: true,
+      };
+    }
+  }
+
+  const fallbackVal = extractNumericValue(rawVal);
+  if (fallbackVal === null) return null;
+  return {
+    value: Math.max(0, fallbackVal),
+    highIntensity: 0,
+    hasHighIntensity: false,
+  };
 }
 
 function unwrapSeriesInput(rawSeries: unknown): unknown {
@@ -329,22 +364,42 @@ function unwrapSeriesInput(rawSeries: unknown): unknown {
   return rawSeries;
 }
 
-function parseRawSeriesEntries(rawSeriesInput: unknown): RawSeriesEntry[] {
+function parseRawSeriesEntries(
+  rawSeriesInput: unknown,
+  mode: 'distance' | 'scalar' = 'scalar',
+): RawSeriesEntry[] {
   const rawSeries = unwrapSeriesInput(rawSeriesInput);
   if (!rawSeries || typeof rawSeries !== 'object') return [];
 
   const entries: RawSeriesEntry[] = [];
 
+  const extract = (
+    rawVal: unknown,
+  ): { value: number; highIntensity: number; hasHighIntensity: boolean } | null => {
+    if (mode === 'distance') {
+      return extractDistanceBlockValues(rawVal);
+    }
+    const val = extractNumericValue(rawVal);
+    if (val === null) return null;
+    return {
+      value: Math.max(0, val),
+      highIntensity: 0,
+      hasHighIntensity: false,
+    };
+  };
+
   if (Array.isArray(rawSeries)) {
     rawSeries.forEach((item, idx) => {
       if (typeof item === 'number' || typeof item === 'string') {
-        const val = extractNumericValue(item);
-        if (val !== null) {
+        const extracted = extract(item);
+        if (extracted !== null) {
           entries.push({
             rawKey: String(idx),
             timestampMs: null,
             numericKey: idx,
-            value: Math.max(0, val),
+            value: extracted.value,
+            highIntensity: extracted.highIntensity,
+            hasHighIntensity: extracted.hasHighIntensity,
             originalOrder: idx,
           });
         }
@@ -353,15 +408,17 @@ function parseRawSeriesEntries(rawSeriesInput: unknown): RawSeriesEntry[] {
 
       if (Array.isArray(item) && item.length >= 2) {
         const keyStr = String(item[0] ?? idx).trim();
-        const val = extractNumericValue(item[1]);
-        if (val !== null) {
+        const extracted = extract(item[1]);
+        if (extracted !== null) {
           const tsMs = parseTimestampMs(keyStr);
           const numKey = tsMs === null && /^-?\d+(?:\.\d+)?$/.test(keyStr) ? Number(keyStr) : null;
           entries.push({
             rawKey: keyStr,
             timestampMs: tsMs,
             numericKey: numKey,
-            value: Math.max(0, val),
+            value: extracted.value,
+            highIntensity: extracted.highIntensity,
+            hasHighIntensity: extracted.hasHighIntensity,
             originalOrder: idx,
           });
         }
@@ -371,6 +428,7 @@ function parseRawSeriesEntries(rawSeriesInput: unknown): RawSeriesEntry[] {
       if (item && typeof item === 'object') {
         const rec = item as Record<string, unknown>;
         const keyCandidate =
+          rec.index ??
           rec.timestamp ??
           rec.time ??
           rec.date ??
@@ -381,18 +439,19 @@ function parseRawSeriesEntries(rawSeriesInput: unknown): RawSeriesEntry[] {
           rec.x ??
           rec.minute ??
           rec.min ??
-          rec.index ??
           idx;
         const keyStr = String(keyCandidate).trim();
-        const val = extractNumericValue(rec);
-        if (val !== null) {
+        const extracted = extract(rec);
+        if (extracted !== null) {
           const tsMs = parseTimestampMs(keyStr);
           const numKey = tsMs === null && /^-?\d+(?:\.\d+)?$/.test(keyStr) ? Number(keyStr) : null;
           entries.push({
             rawKey: keyStr,
             timestampMs: tsMs,
             numericKey: numKey,
-            value: Math.max(0, val),
+            value: extracted.value,
+            highIntensity: extracted.highIntensity,
+            hasHighIntensity: extracted.hasHighIntensity,
             originalOrder: idx,
           });
         }
@@ -401,8 +460,8 @@ function parseRawSeriesEntries(rawSeriesInput: unknown): RawSeriesEntry[] {
   } else {
     let idx = 0;
     for (const [key, rawVal] of Object.entries(rawSeries as Record<string, unknown>)) {
-      const val = extractNumericValue(rawVal);
-      if (val !== null) {
+      const extracted = extract(rawVal);
+      if (extracted !== null) {
         const keyStr = String(key).trim();
         const tsMs = parseTimestampMs(keyStr);
         const numKey = tsMs === null && /^-?\d+(?:\.\d+)?$/.test(keyStr) ? Number(keyStr) : null;
@@ -410,7 +469,9 @@ function parseRawSeriesEntries(rawSeriesInput: unknown): RawSeriesEntry[] {
           rawKey: keyStr,
           timestampMs: tsMs,
           numericKey: numKey,
-          value: Math.max(0, val),
+          value: extracted.value,
+          highIntensity: extracted.highIntensity,
+          hasHighIntensity: extracted.hasHighIntensity,
           originalOrder: idx,
         });
       }
@@ -439,10 +500,11 @@ function lookupAlignedValue(
   seriesClocks: string[],
   exactMap: Map<string, number>,
   totalPrimaryBlocks: number,
+  selector: (entry: RawSeriesEntry) => number = (entry) => entry.value,
 ): number {
   if (seriesEntries.length === 0) return 0;
 
-  // 1. Coincidencia exacta por clave original
+  // 1. Coincidencia exacta por clave original ("index" / timestamp ISO)
   if (exactMap.has(target.rawKey)) {
     return exactMap.get(target.rawKey) ?? 0;
   }
@@ -457,30 +519,28 @@ function lookupAlignedValue(
       const diff = Math.abs(entry.timestampMs - target.timestampMs);
       if (diff < bestDiff) {
         bestDiff = diff;
-        bestVal = entry.value;
+        bestVal = selector(entry);
       }
     }
     if (bestVal !== null) return bestVal;
-    // Si ambas series usan timestamps y la secundaria es dispersa (omite ceros), no desplazar por índice
-    if (seriesEntries.length !== totalPrimaryBlocks) {
-      return 0;
-    }
+    // Si ambas series usan timestamps/index ISO y no coincide ninguno, devolver 0 (nunca desplazar por posición)
+    return 0;
   }
 
   // 3. Coincidencia por hora local "HH:MM"
   if (seriesHasTimestamps || seriesEntries.some((e) => parseClockToMinutes(e.rawKey) !== null)) {
     const clockIdx = seriesClocks.indexOf(target.localTime);
     if (clockIdx !== -1) {
-      return seriesEntries[clockIdx].value;
+      return selector(seriesEntries[clockIdx]);
     }
     if (seriesEntries.length !== totalPrimaryBlocks) {
       return 0;
     }
   }
 
-  // 4. Respaldo posicional por índice (arrays numéricos o series con exactamente el mismo número de bloques)
+  // 4. Respaldo posicional por índice (solo arrays numéricos o series sin claves horarias)
   if (target.index < seriesEntries.length) {
-    return seriesEntries[target.index].value;
+    return selector(seriesEntries[target.index]);
   }
 
   return 0;
@@ -488,14 +548,20 @@ function lookupAlignedValue(
 
 /**
  * Normaliza `raw_json.distance_5min`, `sprints_count_5min` y `balls_played_5min`
- * (sea objeto `{ timestamp: valor }`, array de objetos o array numérico)
- * a una lista ordenada de bloques con índice entero `0..N-1`, hora local `HH:MM`,
- * distancia en metros, sprints y balones.
+ * (formato Footbar v2 `{ index, low, normal, high }`, `{ index, sprints_count }`,
+ * `{ index, balls_played }`, así como formatos legados) a una lista ordenada de
+ * bloques con índice entero `0..N-1`, hora local `HH:MM`, distancia en metros,
+ * alta intensidad en metros, sprints y balones.
  */
 export function normalizeFiveMinBlocks(session: SessionForAi): NormalizedBlocksResult {
   const rawJson = session.raw_json;
   if (!rawJson || typeof rawJson !== 'object') {
-    return { blocks: [], hasSprintsSeries: false, hasBallsSeries: false };
+    return {
+      blocks: [],
+      hasHighIntensitySeries: false,
+      hasSprintsSeries: false,
+      hasBallsSeries: false,
+    };
   }
 
   const startDateStr =
@@ -503,9 +569,9 @@ export function normalizeFiveMinBlocks(session: SessionForAi): NormalizedBlocksR
       ? rawJson.start_date.trim()
       : null;
 
-  const distEntries = parseRawSeriesEntries(rawJson.distance_5min);
-  const sprintsEntries = parseRawSeriesEntries(rawJson.sprints_count_5min);
-  const ballsEntries = parseRawSeriesEntries(rawJson.balls_played_5min);
+  const distEntries = parseRawSeriesEntries(rawJson.distance_5min, 'distance');
+  const sprintsEntries = parseRawSeriesEntries(rawJson.sprints_count_5min, 'scalar');
+  const ballsEntries = parseRawSeriesEntries(rawJson.balls_played_5min, 'scalar');
 
   const primaryEntries =
     distEntries.length > 0
@@ -515,13 +581,20 @@ export function normalizeFiveMinBlocks(session: SessionForAi): NormalizedBlocksR
         : ballsEntries;
 
   if (primaryEntries.length === 0) {
-    return { blocks: [], hasSprintsSeries: false, hasBallsSeries: false };
+    return {
+      blocks: [],
+      hasHighIntensitySeries: false,
+      hasSprintsSeries: false,
+      hasBallsSeries: false,
+    };
   }
 
-  // Comprobar si distance_5min viniera en km en vez de metros (Footbar v2 SI siempre son metros,
-  // pero protegemos contra datos legados o personalizados en km).
+  const hasHighIntensitySeries = distEntries.some((e) => e.hasHighIntensity);
+
+  // Comprobar si distance_5min viniera en km en vez de metros (Footbar v2 siempre devuelve
+  // low/normal/high en metros, pero protegemos contra formatos antiguos en km).
   let distanceScale = 1;
-  if (distEntries.length > 0) {
+  if (distEntries.length > 0 && !hasHighIntensitySeries) {
     const sumDist = distEntries.reduce((acc, e) => acc + e.value, 0);
     const maxDist = distEntries.reduce((acc, e) => Math.max(acc, e.value), 0);
     const sessionDistKm = Math.max(0, toFiniteNumber(session.distance_km));
@@ -535,8 +608,12 @@ export function normalizeFiveMinBlocks(session: SessionForAi): NormalizedBlocksR
     }
   }
 
+  // Cruce por clave "index" mediante Map para que nunca se desfasen aunque un array sea más corto
   const distMap = new Map<string, number>(
     distEntries.map((e) => [e.rawKey, e.value * distanceScale]),
+  );
+  const highIntensityMap = new Map<string, number>(
+    distEntries.map((e) => [e.rawKey, e.highIntensity * distanceScale]),
   );
   const sprintsMap = new Map<string, number>(
     sprintsEntries.map((e) => [e.rawKey, e.value]),
@@ -568,7 +645,28 @@ export function normalizeFiveMinBlocks(session: SessionForAi): NormalizedBlocksR
       distEntries.length > 0
         ? distEntries === primaryEntries
           ? Math.max(0, entry.value * distanceScale)
-          : lookupAlignedValue(target, distEntries, distClocks, distMap, primaryEntries.length)
+          : lookupAlignedValue(
+              target,
+              distEntries,
+              distClocks,
+              distMap,
+              primaryEntries.length,
+              (e) => e.value * distanceScale,
+            )
+        : 0;
+
+    const highIntensityMeters =
+      distEntries.length > 0
+        ? distEntries === primaryEntries
+          ? Math.max(0, entry.highIntensity * distanceScale)
+          : lookupAlignedValue(
+              target,
+              distEntries,
+              distClocks,
+              highIntensityMap,
+              primaryEntries.length,
+              (e) => e.highIntensity * distanceScale,
+            )
         : 0;
 
     const sprints =
@@ -592,6 +690,7 @@ export function normalizeFiveMinBlocks(session: SessionForAi): NormalizedBlocksR
       localTime: clock.localTime,
       minutesOfDay: clock.minutesOfDay,
       distanceMeters: round(Math.max(0, distanceMeters), 1),
+      highIntensityMeters: round(Math.max(0, highIntensityMeters), 1),
       sprints: Math.max(0, Math.round(sprints)),
       ballsPlayed: Math.max(0, Math.round(ballsPlayed)),
     };
@@ -599,6 +698,7 @@ export function normalizeFiveMinBlocks(session: SessionForAi): NormalizedBlocksR
 
   return {
     blocks,
+    hasHighIntensitySeries,
     hasSprintsSeries: sprintsEntries.length > 0,
     hasBallsSeries: ballsEntries.length > 0,
   };
@@ -607,7 +707,7 @@ export function normalizeFiveMinBlocks(session: SessionForAi): NormalizedBlocksR
 function formatBlocksForPrompt(blocks: NormalizedBlock[]): string[] {
   return blocks.map(
     (b) =>
-      `[${b.index}] ${b.localTime} | dist: ${Math.round(b.distanceMeters)}m | sprints: ${b.sprints} | balones: ${b.ballsPlayed}`,
+      `[${b.index}] ${b.localTime} | dist: ${Math.round(b.distanceMeters)}m (alta: ${Math.round(b.highIntensityMeters)}m) | sprints: ${b.sprints} | balones: ${b.ballsPlayed}`,
   );
 }
 
@@ -786,7 +886,11 @@ function computeStatsFromBlockIndices(
   session: SessionForAi,
   blockIndices: number[],
   normalized: NormalizedBlocksResult,
-): (PhaseStats & { matchedBlocks: number; totalDistanceMeters: number }) | null {
+): (PhaseStats & {
+  matchedBlocks: number;
+  totalDistanceMeters: number;
+  totalHighIntensityMeters: number;
+}) | null {
   if (normalized.blocks.length === 0 || blockIndices.length === 0) return null;
 
   const uniqueValid = Array.from(
@@ -800,23 +904,26 @@ function computeStatsFromBlockIndices(
   if (uniqueValid.length === 0) return null;
 
   let totalDistanceMeters = 0;
+  let totalHighIntensityMeters = 0;
   let totalSprints = 0;
   let totalBallsPlayed = 0;
 
   for (const idx of uniqueValid) {
     const block = normalized.blocks[idx];
     totalDistanceMeters += Math.max(0, block.distanceMeters);
+    totalHighIntensityMeters += Math.max(0, block.highIntensityMeters);
     totalSprints += Math.max(0, block.sprints);
     totalBallsPlayed += Math.max(0, block.ballsPlayed);
   }
 
   const duration_minutes = uniqueValid.length * 5;
-  const distance_km = round(totalDistanceMeters / 1000, 2);
+  const distance_km = Number((totalDistanceMeters / 1000).toFixed(2));
   const intensity_m_min =
     duration_minutes > 0 ? round(totalDistanceMeters / duration_minutes, 1) : 0;
 
   const sessionTotalDistanceKm = Math.max(0, toFiniteNumber(session.distance_km));
   const sessionTotalSprints = Math.max(0, toFiniteNumber(session.sprints));
+  const sessionHighIntensityKm = Math.max(0, toFiniteNumber(session.high_intensity_km));
 
   const sprints = normalized.hasSprintsSeries
     ? Math.round(totalSprints)
@@ -826,13 +933,28 @@ function computeStatsFromBlockIndices(
         )
       : Math.round(sessionTotalSprints);
 
+  const high_intensity_km = normalized.hasHighIntensitySeries
+    ? Number((totalHighIntensityMeters / 1000).toFixed(2))
+    : Number(
+        (
+          sessionHighIntensityKm *
+          (normalized.hasSprintsSeries && sessionTotalSprints > 0
+            ? Math.min(1, sprints / sessionTotalSprints)
+            : sessionTotalDistanceKm > 0
+              ? Math.min(1, distance_km / sessionTotalDistanceKm)
+              : 0)
+        ).toFixed(2),
+      );
+
   const balls_played = Math.round(totalBallsPlayed);
 
   return {
     matchedBlocks: uniqueValid.length,
     totalDistanceMeters,
+    totalHighIntensityMeters,
     duration_minutes,
     distance_km,
+    high_intensity_km,
     intensity_m_min,
     sprints,
     balls_played,
@@ -856,22 +978,10 @@ export function computeDeterministicRealMetrics(
   const grouped = computeStatsFromBlockIndices(session, activeBlockIndices, normalized);
   if (!grouped) return undefined;
 
-  const sessionTotalDistanceKm = Math.max(0, toFiniteNumber(session.distance_km));
-  const sessionTotalSprints = Math.max(0, toFiniteNumber(session.sprints));
-  const sessionHighIntensityKm = Math.max(0, toFiniteNumber(session.high_intensity_km));
-
-  const hiRatio =
-    normalized.hasSprintsSeries && sessionTotalSprints > 0
-      ? Math.min(1, grouped.sprints / sessionTotalSprints)
-      : sessionTotalDistanceKm > 0
-        ? Math.min(1, grouped.distance_km / sessionTotalDistanceKm)
-        : 0;
-  const high_intensity_km = round(sessionHighIntensityKm * hiRatio, 2);
-
   return {
     duration_minutes: grouped.duration_minutes,
     distance_km: grouped.distance_km,
-    high_intensity_km,
+    high_intensity_km: grouped.high_intensity_km,
     sprints: grouped.sprints,
     balls_played: grouped.balls_played,
     intensity_m_min: grouped.intensity_m_min,
@@ -970,6 +1080,7 @@ function sanitizeDetectedPhases(
       ? {
           duration_minutes: grouped.duration_minutes,
           distance_km: grouped.distance_km,
+          high_intensity_km: grouped.high_intensity_km,
           intensity_m_min: grouped.intensity_m_min,
           sprints: grouped.sprints,
           balls_played: grouped.balls_played,
@@ -1012,6 +1123,7 @@ function computeHalvesComparison(
     time_range: firstPhase.time_range || '—',
     duration_minutes: firstPhase.stats.duration_minutes,
     distance_km: firstPhase.stats.distance_km,
+    high_intensity_km: firstPhase.stats.high_intensity_km,
     intensity_m_min: firstPhase.stats.intensity_m_min,
     sprints: firstPhase.stats.sprints,
     balls_played: firstPhase.stats.balls_played,
@@ -1022,6 +1134,7 @@ function computeHalvesComparison(
     time_range: secondPhase.time_range || '—',
     duration_minutes: secondPhase.stats.duration_minutes,
     distance_km: secondPhase.stats.distance_km,
+    high_intensity_km: secondPhase.stats.high_intensity_km,
     intensity_m_min: secondPhase.stats.intensity_m_min,
     sprints: secondPhase.stats.sprints,
     balls_played: secondPhase.stats.balls_played,
@@ -1041,6 +1154,10 @@ function computeHalvesComparison(
   const diff: HalvesComparisonDiff = {
     duration_minutes: second_half.duration_minutes - first_half.duration_minutes,
     distance_km: round(second_half.distance_km - first_half.distance_km, 2),
+    high_intensity_km: round(
+      second_half.high_intensity_km - first_half.high_intensity_km,
+      2,
+    ),
     intensity_m_min: round(
       second_half.intensity_m_min - first_half.intensity_m_min,
       1,
@@ -1115,8 +1232,11 @@ export async function generateSessionAiAnalysis(
     '- En Entrenamiento evalúa ritmo por minuto, calidad de sprints, carga neuromuscular y transferencia al partido, sin penalizar que el volumen total sea menor que un partido.',
     'Ten en cuenta SIEMPRE todos los campos manuales cuando existan: opponent (rival), is_starter (titular/suplente), position (ej. CAD, CAI, MC, DC...), surface (césped artificial/natural/sala/tierra), goals, assists, rpe (1-10) y notes.',
     'Si notes menciona cualquier molestia, dolor, pinchazo, sobrecarga o lesión, destácalo obligatoriamente en warnings y adapta recovery_tip.',
-    'Si el payload incluye `blocks_5min` (bloques numerados del 0 al N-1 con formato "[i] HH:MM | dist: Xm | sprints: Y | balones: Z"):',
-    '- Analiza los bloques cronológicamente para separar "Calentamiento", "1.ª Parte", "Descanso" (bloques con caída brusca o ~0m), "2.ª Parte" y "Final".',
+    'Si el payload incluye `blocks_5min` (bloques numerados del 0 al N-1 con formato "[i] HH:MM | dist: Xm (alta: Ym) | sprints: Z | balones: W"):',
+    '- Analiza cronológicamente los saltos reales de distancia (dist) y alta intensidad (alta) para detectar con precisión las fases "Calentamiento", "1.ª Parte", "Descanso", "2.ª Parte" y "Final":',
+    '  * Los bloques con < 30 m en mitad del partido son Descanso (NUNCA incluirlos en 1.ª ni 2.ª parte).',
+    '  * Los bloques iniciales con menor ritmo o sin actividad antes del pitido inicial son Calentamiento.',
+    '  * Los bloques finales que caen bruscamente de distancia (< 150 m) tras el partido son Final / vuelta a la calma.',
     '- Asigna los bloques mediante sus ÍNDICES ENTEROS (0, 1, 2, ...), NUNCA con timestamps ISO ni strings.',
     '- En cada elemento de detected_phases devuelve obligatoriamente:',
     '  * "phase": "Calentamiento" | "1.ª Parte" | "Descanso" | "2.ª Parte" | "Final"',

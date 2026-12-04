@@ -207,20 +207,20 @@ export function Sessions({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Cabecera */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-white">
+          <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
             Sesiones
           </h2>
-          <p className="text-sm text-slate-400">
+          <p className="text-xs text-slate-400 sm:text-sm">
             Historial completo de partidos y entrenamientos. Pulsa cualquier
             sesión para ver todas sus métricas y editar tus datos.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
           <MetricsModeToggle
             metricsMode={metricsMode}
             onChangeMetricsMode={onChangeMetricsMode}
@@ -228,7 +228,7 @@ export function Sessions({
           <button
             type="button"
             onClick={() => setShowForm((prev) => !prev)}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#10B981] px-4 py-2.5 text-sm font-semibold text-[#0B0F19] transition hover:bg-[#10B981]/90 cursor-pointer"
+            className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#10B981] px-4 py-2 text-sm font-semibold text-[#0B0F19] transition hover:bg-[#10B981]/90 cursor-pointer sm:min-h-0 sm:w-auto sm:py-2.5"
           >
             {showForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
             <span>{showForm ? 'Cancelar' : 'Nueva Sesión'}</span>
@@ -401,13 +401,13 @@ export function Sessions({
 
       {/* Filtros rápidos + Selector de mes + Búsqueda */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar whitespace-nowrap -mx-1 px-1 pb-0.5">
           {TYPE_FILTERS.map((item) => (
             <button
               key={item.key}
               type="button"
               onClick={() => setFilterType(item.key)}
-              className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
+              className={`shrink-0 min-h-[38px] rounded-xl px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
                 filterType === item.key
                   ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30'
                   : 'bg-[#131A2A] text-slate-400 border border-slate-800 hover:text-slate-200'
@@ -417,7 +417,7 @@ export function Sessions({
             </button>
           ))}
 
-          <span className="ml-1 text-xs text-slate-500">
+          <span className="ml-1 shrink-0 text-xs text-slate-500">
             {filteredSessions.length}{' '}
             {filteredSessions.length === 1 ? 'sesión' : 'sesiones'}
           </span>

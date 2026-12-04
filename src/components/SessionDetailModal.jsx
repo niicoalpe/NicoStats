@@ -350,16 +350,16 @@ export function SessionDetailModal({
       aria-labelledby="session-detail-title"
     >
       <div
-        className="relative max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-t-3xl border border-slate-800 bg-[#131A2A] shadow-2xl sm:rounded-3xl"
+        className="relative flex h-[94dvh] max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border border-slate-800 bg-[#131A2A] shadow-2xl sm:h-auto sm:max-h-[92vh] sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Cabecera fija */}
-        <div className="sticky top-0 z-10 border-b border-slate-800/80 bg-[#131A2A]/95 px-5 py-4 backdrop-blur-md sm:px-6">
-          <div className="flex items-start justify-between gap-4">
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
+        {/* Cabecera fija / sticky */}
+        <div className="shrink-0 border-b border-slate-800/80 bg-[#131A2A]/95 px-4 py-3.5 backdrop-blur-md sm:px-6 sm:py-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <span
-                  className={`rounded-md px-2.5 py-0.5 text-[11px] font-semibold ${
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold sm:px-2.5 ${
                     session.type === 'Partido'
                       ? 'bg-[#F59E0B]/15 text-[#F59E0B]'
                       : 'bg-[#10B981]/15 text-[#10B981]'
@@ -367,23 +367,23 @@ export function SessionDetailModal({
                 >
                   {session.type || 'Sesión'}
                 </span>
-                <span className="inline-flex items-center gap-1 text-xs text-slate-400">
-                  <Calendar className="h-3.5 w-3.5" />
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 sm:text-xs">
+                  <Calendar className="h-3.5 w-3.5 shrink-0" />
                   {formatDateEs(session.date)}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-lg bg-[#10B981]/15 px-2.5 py-0.5 text-xs font-semibold text-[#10B981]">
-                  <Flame className="h-3.5 w-3.5" />
+                <span className="inline-flex items-center gap-1 rounded-lg bg-[#10B981]/15 px-2 py-0.5 text-[11px] font-semibold text-[#10B981] sm:px-2.5 sm:text-xs">
+                  <Flame className="h-3.5 w-3.5 shrink-0" />
                   {previewWorkload} pts carga
                 </span>
               </div>
               <h3
                 id="session-detail-title"
-                className="text-lg font-bold text-white sm:text-xl"
+                className="truncate text-base font-bold text-white sm:text-xl"
               >
                 {session.title}
               </h3>
               {form.opponent.trim() && (
-                <p className="text-xs font-medium text-slate-300">
+                <p className="truncate text-xs font-medium text-slate-300">
                   Rival: <span className="text-white">{form.opponent}</span>
                 </p>
               )}
@@ -393,40 +393,43 @@ export function SessionDetailModal({
               type="button"
               onClick={onClose}
               aria-label="Cerrar detalle de sesión"
-              className="rounded-xl border border-slate-800 bg-[#0B0F19] p-2 text-slate-400 transition hover:border-slate-700 hover:text-white cursor-pointer"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-[#0B0F19] text-slate-400 transition hover:border-slate-700 hover:text-white cursor-pointer"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
 
           {/* Pestañas del modal: Detalle vs Comparar con otra sesión */}
-          <div className="mt-3.5 flex flex-wrap items-center gap-2">
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:mt-3.5 sm:flex sm:flex-wrap sm:items-center">
             <button
               type="button"
               onClick={() => setActiveTab('detail')}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer sm:min-h-0 sm:px-3.5 sm:text-xs ${
                 activeTab === 'detail'
                   ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
                   : 'border-slate-800 bg-[#0B0F19]/80 text-slate-400 hover:text-slate-200'
               }`}
             >
-              <ClipboardCheck className="h-3.5 w-3.5" />
+              <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
               <span>Detalle y análisis</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('compare')}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer sm:min-h-0 sm:px-3.5 sm:text-xs ${
                 activeTab === 'compare'
                   ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
                   : 'border-slate-800 bg-[#0B0F19]/80 text-slate-400 hover:text-slate-200'
               }`}
             >
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              <span>Comparar con otra sesión</span>
+              <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
+              <span className="sm:hidden">Comparar sesión</span>
+              <span className="hidden sm:inline">Comparar con otra sesión</span>
             </button>
           </div>
         </div>
+
+        <div className="flex-1 overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">
 
         {activeTab === 'compare' ? (() => {
           if (!comparedSessionRaw || !comparedEffectiveSession) {
@@ -618,9 +621,9 @@ export function SessionDetailModal({
           };
 
           return (
-            <div className="space-y-5 p-5 sm:p-6">
+            <div className="space-y-4 p-4 sm:space-y-5 sm:p-6">
               {/* Selector de sesión a comparar */}
-              <div className="rounded-2xl border border-slate-800 bg-[#0B0F19]/85 p-4 space-y-3">
+              <div className="rounded-2xl border border-slate-800 bg-[#0B0F19]/85 p-3.5 space-y-3 sm:p-4">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h4 className="text-sm font-semibold text-white">
@@ -685,71 +688,136 @@ export function SessionDetailModal({
                 </div>
               </div>
 
-              {/* Tabla comparativa de las 11 métricas */}
-              <div className="overflow-x-auto rounded-2xl border border-slate-800/90 bg-[#0B0F19]/80">
-                <table className="w-full min-w-[460px] text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
-                      <th className="px-4 py-3">Métrica</th>
-                      <th className="px-3 py-3 text-right text-emerald-300">
-                        Sesión actual
-                      </th>
-                      <th className="px-3 py-3 text-right text-slate-300">
-                        Sesión elegida
-                      </th>
-                      <th className="px-4 py-3 text-right">Diferencial</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60">
-                    {comparisonRows.map((row) => {
-                      const missingOne =
-                        (row.nullable &&
-                          (row.current == null || row.compared == null)) ||
-                        (row.hideZeroAsDash &&
-                          (row.current <= 0 || row.compared <= 0));
-                      const delta = missingOne
-                        ? null
-                        : Number(row.current) - Number(row.compared);
+              {/* Comparativa de las 11 métricas: filas compactas en móvil + tabla en desktop */}
+              <div className="rounded-2xl border border-slate-800/90 bg-[#0B0F19]/80">
+                {/* Móvil (< sm): filas compactas adaptadas a 360px sin scroll horizontal */}
+                <div className="divide-y divide-slate-800/60 sm:hidden">
+                  {comparisonRows.map((row) => {
+                    const missingOne =
+                      (row.nullable &&
+                        (row.current == null || row.compared == null)) ||
+                      (row.hideZeroAsDash &&
+                        (row.current <= 0 || row.compared <= 0));
+                    const delta = missingOne
+                      ? null
+                      : Number(row.current) - Number(row.compared);
 
-                      return (
-                        <tr
-                          key={row.key}
-                          className="transition-colors hover:bg-slate-800/25"
-                        >
-                          <td className="px-4 py-2.5 font-medium text-slate-200">
+                    return (
+                      <div key={`mob-${row.key}`} className="px-3.5 py-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-200">
                             {row.label}
-                          </td>
-                          <td className="px-3 py-2.5 text-right font-bold text-white">
-                            {formatMetricVal(
-                              row.current,
-                              row.decimals,
-                              row.unit,
-                              row.nullable,
-                              row.hideZeroAsDash
-                            )}
-                          </td>
-                          <td className="px-3 py-2.5 text-right font-medium text-slate-300">
-                            {formatMetricVal(
-                              row.compared,
-                              row.decimals,
-                              row.unit,
-                              row.nullable,
-                              row.hideZeroAsDash
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 text-right">
+                          </span>
+                          <div className="shrink-0">
                             {renderDiffBadge(
                               delta,
                               row.decimals,
                               row.unit,
                               row.higherIsBetter
                             )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                          </div>
+                        </div>
+                        <div className="mt-1.5 grid grid-cols-2 gap-2 text-xs">
+                          <div className="flex items-baseline justify-between gap-1 rounded-lg bg-[#131A2A]/75 px-2.5 py-1.5">
+                            <span className="text-[10px] font-medium uppercase tracking-wider text-emerald-400/90">
+                              Actual
+                            </span>
+                            <span className="whitespace-nowrap font-bold text-white">
+                              {formatMetricVal(
+                                row.current,
+                                row.decimals,
+                                row.unit,
+                                row.nullable,
+                                row.hideZeroAsDash
+                              )}
+                            </span>
+                          </div>
+                          <div className="flex items-baseline justify-between gap-1 rounded-lg bg-[#131A2A]/45 px-2.5 py-1.5">
+                            <span className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
+                              Elegida
+                            </span>
+                            <span className="whitespace-nowrap font-medium text-slate-300">
+                              {formatMetricVal(
+                                row.compared,
+                                row.decimals,
+                                row.unit,
+                                row.nullable,
+                                row.hideZeroAsDash
+                              )}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop (>= sm): tabla completa */}
+                <div className="hidden overflow-x-auto sm:block">
+                  <table className="w-full min-w-[460px] text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                        <th className="px-4 py-3">Métrica</th>
+                        <th className="px-3 py-3 text-right text-emerald-300">
+                          Sesión actual
+                        </th>
+                        <th className="px-3 py-3 text-right text-slate-300">
+                          Sesión elegida
+                        </th>
+                        <th className="px-4 py-3 text-right">Diferencial</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {comparisonRows.map((row) => {
+                        const missingOne =
+                          (row.nullable &&
+                            (row.current == null || row.compared == null)) ||
+                          (row.hideZeroAsDash &&
+                            (row.current <= 0 || row.compared <= 0));
+                        const delta = missingOne
+                          ? null
+                          : Number(row.current) - Number(row.compared);
+
+                        return (
+                          <tr
+                            key={row.key}
+                            className="transition-colors hover:bg-slate-800/25"
+                          >
+                            <td className="px-4 py-2.5 font-medium text-slate-200">
+                              {row.label}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-bold text-white">
+                              {formatMetricVal(
+                                row.current,
+                                row.decimals,
+                                row.unit,
+                                row.nullable,
+                                row.hideZeroAsDash
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-medium text-slate-300">
+                              {formatMetricVal(
+                                row.compared,
+                                row.decimals,
+                                row.unit,
+                                row.nullable,
+                                row.hideZeroAsDash
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-right">
+                              {renderDiffBadge(
+                                delta,
+                                row.decimals,
+                                row.unit,
+                                row.higherIsBetter
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
 
               {/* Mini-comparativa de 1.ª y 2.ª Partes si ambos son partidos con halves_comparison */}
@@ -837,15 +905,15 @@ export function SessionDetailModal({
                           ].map((m) => (
                             <div
                               key={m.name}
-                              className="flex items-center justify-between gap-2 rounded-lg bg-[#0B0F19]/65 px-2.5 py-1.5"
+                              className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-[#0B0F19]/65 px-2.5 py-1.5"
                             >
                               <span className="text-slate-400">{m.name}</span>
-                              <div className="flex items-center gap-2">
-                                <span className="font-semibold text-white">
+                              <div className="flex items-center gap-1.5 sm:gap-2">
+                                <span className="whitespace-nowrap font-semibold text-white">
                                   {m.dec > 0 ? m.c.toFixed(m.dec) : m.c}
                                   {m.unit ? ` ${m.unit}` : ''}
                                 </span>
-                                <span className="text-[11px] text-slate-500">
+                                <span className="whitespace-nowrap text-[11px] text-slate-500">
                                   vs {m.dec > 0 ? m.o.toFixed(m.dec) : m.o}
                                 </span>
                                 {renderDiffBadge(m.c - m.o, m.dec, m.unit, true)}
@@ -871,7 +939,7 @@ export function SessionDetailModal({
             </div>
           );
         })() : (
-        <div className="space-y-6 p-5 sm:p-6">
+        <div className="space-y-5 p-4 sm:space-y-6 sm:p-6">
           {/* Métricas físicas */}
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1119,143 +1187,238 @@ export function SessionDetailModal({
                       )}
                     </div>
 
-                    {/* Tabla por fase */}
+                    {/* Desglose por fase: tarjetas apiladas en móvil (< sm) + tabla en desktop (hidden sm:block) */}
                     {Array.isArray(aiAnalysis.detected_phases) &&
-                      aiAnalysis.detected_phases.length > 0 && (
-                        <div className="overflow-x-auto rounded-xl border border-slate-800/80 bg-[#0B0F19]/70">
-                          <table className="w-full min-w-[540px] text-left text-xs">
-                            <thead>
-                              <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
-                                <th className="px-3 py-2">Fase</th>
-                                <th className="px-2.5 py-2">Horario</th>
-                                <th className="px-2.5 py-2">Tiempo</th>
-                                <th className="px-2.5 py-2">Distancia</th>
-                                <th className="px-2.5 py-2">Ritmo</th>
-                                <th className="px-2.5 py-2">Sprints</th>
-                                <th className="px-3 py-2">Balones</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-800/60">
-                              {aiAnalysis.detected_phases.map((ph, idx) => {
-                                const phaseName = String(ph.phase || '');
-                                const isFirstHalfRow =
-                                  !/2\.?ª?|segunda|\b2a\b/i.test(phaseName) &&
-                                  /1\.?ª|\b1a\b|primera|1er\s*tiempo/i.test(phaseName);
-                                const isSecondHalfRow =
-                                  /2\.?ª|\b2a\b|segunda|2\.?º?\s*tiempo/i.test(phaseName);
-                                const isPlaying =
-                                  typeof ph.is_playing_time === 'boolean'
-                                    ? ph.is_playing_time
-                                    : (isFirstHalfRow ||
-                                        isSecondHalfRow ||
-                                        /partido|juego/i.test(phaseName)) &&
-                                      !/calentamiento|descanso|final|vuelta/i.test(
-                                        phaseName
-                                      );
-
-                                // Priorizar ph.stats; si faltara en una mitad, respaldar desde halves_comparison
-                                const rawStats =
-                                  ph.stats && typeof ph.stats === 'object'
-                                    ? ph.stats
-                                    : isFirstHalfRow && currentHalves?.first_half
-                                      ? currentHalves.first_half
-                                      : isSecondHalfRow && currentHalves?.second_half
-                                        ? currentHalves.second_half
-                                        : null;
-
-                                const hasDur =
-                                  rawStats?.duration_minutes != null &&
-                                  Number.isFinite(Number(rawStats.duration_minutes));
-                                const durVal = hasDur
-                                  ? Math.round(Number(rawStats.duration_minutes))
-                                  : null;
-
-                                const hasDist =
-                                  rawStats?.distance_km != null &&
-                                  Number.isFinite(Number(rawStats.distance_km));
-                                const distVal = hasDist
-                                  ? Number(rawStats.distance_km)
-                                  : null;
-
-                                const hasPace =
-                                  rawStats?.intensity_m_min != null &&
-                                  Number.isFinite(Number(rawStats.intensity_m_min));
-                                const paceVal = hasPace
-                                  ? Number(rawStats.intensity_m_min)
-                                  : durVal > 0 && distVal != null
-                                    ? (distVal * 1000) / durVal
-                                    : null;
-
-                                const hasSprints =
-                                  rawStats?.sprints != null &&
-                                  Number.isFinite(Number(rawStats.sprints));
-                                const sprintsVal = hasSprints
-                                  ? Math.round(Number(rawStats.sprints))
-                                  : null;
-
-                                const hasBalls =
-                                  rawStats?.balls_played != null &&
-                                  Number.isFinite(Number(rawStats.balls_played));
-                                const ballsVal = hasBalls
-                                  ? Math.round(Number(rawStats.balls_played))
-                                  : null;
-
-                                return (
-                                  <tr
-                                    key={`modal-phase-${idx}`}
-                                    className={
-                                      isPlaying
-                                        ? 'bg-emerald-500/[0.08] text-slate-100'
-                                        : 'text-slate-400 opacity-80'
-                                    }
-                                  >
-                                    <td className="px-3 py-2 align-top">
-                                      <div className="flex items-center gap-1.5">
-                                        <span
-                                          className={`font-semibold ${
-                                            isPlaying
-                                              ? 'text-emerald-300'
-                                              : 'text-slate-300'
-                                          }`}
-                                        >
-                                          {ph.phase}
-                                        </span>
-                                      </div>
-                                      {ph.summary && (
-                                        <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
-                                          {ph.summary}
-                                        </p>
-                                      )}
-                                    </td>
-                                    <td className="px-2.5 py-2 align-top whitespace-nowrap text-slate-400">
-                                      {ph.time_range || '—'}
-                                    </td>
-                                    <td className="px-2.5 py-2 align-top whitespace-nowrap font-medium">
-                                      {durVal != null ? `${durVal} min` : '—'}
-                                    </td>
-                                    <td className="px-2.5 py-2 align-top whitespace-nowrap font-medium">
-                                      {distVal != null
-                                        ? `${distVal.toFixed(2)} km`
-                                        : '—'}
-                                    </td>
-                                    <td className="px-2.5 py-2 align-top whitespace-nowrap font-medium">
-                                      {paceVal != null
-                                        ? `${paceVal.toFixed(1)} m/min`
-                                        : '—'}
-                                    </td>
-                                    <td className="px-2.5 py-2 align-top whitespace-nowrap">
-                                      {sprintsVal != null ? sprintsVal : '—'}
-                                    </td>
-                                    <td className="px-3 py-2 align-top whitespace-nowrap">
-                                      {ballsVal != null ? ballsVal : '—'}
-                                    </td>
-                                  </tr>
+                      aiAnalysis.detected_phases.length > 0 && (() => {
+                        const normalizedPhases = aiAnalysis.detected_phases.map((ph, idx) => {
+                          const phaseName = String(ph.phase || '');
+                          const isFirstHalfRow =
+                            !/2\.?ª?|segunda|\b2a\b/i.test(phaseName) &&
+                            /1\.?ª|\b1a\b|primera|1er\s*tiempo/i.test(phaseName);
+                          const isSecondHalfRow =
+                            /2\.?ª|\b2a\b|segunda|2\.?º?\s*tiempo/i.test(phaseName);
+                          const isPlaying =
+                            typeof ph.is_playing_time === 'boolean'
+                              ? ph.is_playing_time
+                              : (isFirstHalfRow ||
+                                  isSecondHalfRow ||
+                                  /partido|juego/i.test(phaseName)) &&
+                                !/calentamiento|descanso|final|vuelta/i.test(
+                                  phaseName
                                 );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
+
+                          const rawStats =
+                            ph.stats && typeof ph.stats === 'object'
+                              ? ph.stats
+                              : isFirstHalfRow && currentHalves?.first_half
+                                ? currentHalves.first_half
+                                : isSecondHalfRow && currentHalves?.second_half
+                                  ? currentHalves.second_half
+                                  : null;
+
+                          const durVal =
+                            rawStats?.duration_minutes != null &&
+                            Number.isFinite(Number(rawStats.duration_minutes))
+                              ? Math.round(Number(rawStats.duration_minutes))
+                              : null;
+
+                          const distVal =
+                            rawStats?.distance_km != null &&
+                            Number.isFinite(Number(rawStats.distance_km))
+                              ? Number(rawStats.distance_km)
+                              : null;
+
+                          const paceVal =
+                            rawStats?.intensity_m_min != null &&
+                            Number.isFinite(Number(rawStats.intensity_m_min))
+                              ? Number(rawStats.intensity_m_min)
+                              : durVal > 0 && distVal != null
+                                ? (distVal * 1000) / durVal
+                                : null;
+
+                          const sprintsVal =
+                            rawStats?.sprints != null &&
+                            Number.isFinite(Number(rawStats.sprints))
+                              ? Math.round(Number(rawStats.sprints))
+                              : null;
+
+                          const ballsVal =
+                            rawStats?.balls_played != null &&
+                            Number.isFinite(Number(rawStats.balls_played))
+                              ? Math.round(Number(rawStats.balls_played))
+                              : null;
+
+                          return {
+                            idx,
+                            phase: ph.phase,
+                            summary: ph.summary,
+                            timeRange: ph.time_range || '—',
+                            isPlaying,
+                            durVal,
+                            distVal,
+                            paceVal,
+                            sprintsVal,
+                            ballsVal,
+                          };
+                        });
+
+                        return (
+                          <>
+                            {/* Móvil (< sm): tarjetas apiladas compactas sin scroll horizontal */}
+                            <div className="space-y-2 sm:hidden">
+                              {normalizedPhases.map((row) => (
+                                <div
+                                  key={`mob-phase-${row.idx}`}
+                                  className={`rounded-xl border p-3 ${
+                                    row.isPlaying
+                                      ? 'border-emerald-500/25 bg-emerald-500/[0.07]'
+                                      : 'border-slate-800/80 bg-[#0B0F19]/75 opacity-85'
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <span
+                                      className={`text-xs font-semibold ${
+                                        row.isPlaying
+                                          ? 'text-emerald-300'
+                                          : 'text-slate-300'
+                                      }`}
+                                    >
+                                      {row.phase}
+                                    </span>
+                                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-800 bg-[#131A2A] px-2 py-0.5 text-[10px] font-medium text-slate-400">
+                                      <Clock className="h-2.5 w-2.5 text-slate-500" />
+                                      {row.timeRange}
+                                    </span>
+                                  </div>
+
+                                  {row.summary && (
+                                    <p className="mt-1 text-[11px] leading-snug text-slate-400">
+                                      {row.summary}
+                                    </p>
+                                  )}
+
+                                  <div className="mt-2.5 grid grid-cols-6 gap-1.5 text-[11px]">
+                                    <div className="col-span-2 rounded-lg bg-[#0B0F19]/80 px-2 py-1.5">
+                                      <p className="text-[9px] uppercase tracking-wider text-slate-500">
+                                        Tiempo
+                                      </p>
+                                      <p className="mt-0.5 whitespace-nowrap font-semibold text-slate-100">
+                                        {row.durVal != null ? `${row.durVal} min` : '—'}
+                                      </p>
+                                    </div>
+                                    <div className="col-span-2 rounded-lg bg-[#0B0F19]/80 px-2 py-1.5">
+                                      <p className="text-[9px] uppercase tracking-wider text-slate-500">
+                                        Distancia
+                                      </p>
+                                      <p className="mt-0.5 whitespace-nowrap font-semibold text-slate-100">
+                                        {row.distVal != null
+                                          ? `${row.distVal.toFixed(2)} km`
+                                          : '—'}
+                                      </p>
+                                    </div>
+                                    <div className="col-span-2 rounded-lg bg-[#0B0F19]/80 px-2 py-1.5">
+                                      <p className="text-[9px] uppercase tracking-wider text-slate-500">
+                                        Ritmo
+                                      </p>
+                                      <p className="mt-0.5 whitespace-nowrap font-semibold text-emerald-300">
+                                        {row.paceVal != null
+                                          ? `${row.paceVal.toFixed(1)} m/m`
+                                          : '—'}
+                                      </p>
+                                    </div>
+                                    <div className="col-span-3 flex items-center justify-between rounded-lg bg-[#0B0F19]/80 px-2.5 py-1.5">
+                                      <span className="text-[9px] uppercase tracking-wider text-slate-500">
+                                        Sprints
+                                      </span>
+                                      <span className="font-semibold text-slate-100">
+                                        {row.sprintsVal != null ? row.sprintsVal : '—'}
+                                      </span>
+                                    </div>
+                                    <div className="col-span-3 flex items-center justify-between rounded-lg bg-[#0B0F19]/80 px-2.5 py-1.5">
+                                      <span className="text-[9px] uppercase tracking-wider text-slate-500">
+                                        Balones
+                                      </span>
+                                      <span className="font-semibold text-slate-100">
+                                        {row.ballsVal != null ? row.ballsVal : '—'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+
+                            {/* Desktop (>= sm): tabla completa */}
+                            <div className="hidden overflow-x-auto rounded-xl border border-slate-800/80 bg-[#0B0F19]/70 sm:block">
+                              <table className="w-full min-w-[540px] text-left text-xs">
+                                <thead>
+                                  <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                                    <th className="px-3 py-2">Fase</th>
+                                    <th className="px-2.5 py-2">Horario</th>
+                                    <th className="px-2.5 py-2">Tiempo</th>
+                                    <th className="px-2.5 py-2">Distancia</th>
+                                    <th className="px-2.5 py-2">Ritmo</th>
+                                    <th className="px-2.5 py-2">Sprints</th>
+                                    <th className="px-3 py-2">Balones</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-800/60">
+                                  {normalizedPhases.map((row) => (
+                                    <tr
+                                      key={`modal-phase-${row.idx}`}
+                                      className={
+                                        row.isPlaying
+                                          ? 'bg-emerald-500/[0.08] text-slate-100'
+                                          : 'text-slate-400 opacity-80'
+                                      }
+                                    >
+                                      <td className="px-3 py-2 align-top">
+                                        <div className="flex items-center gap-1.5">
+                                          <span
+                                            className={`font-semibold ${
+                                              row.isPlaying
+                                                ? 'text-emerald-300'
+                                                : 'text-slate-300'
+                                            }`}
+                                          >
+                                            {row.phase}
+                                          </span>
+                                        </div>
+                                        {row.summary && (
+                                          <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
+                                            {row.summary}
+                                          </p>
+                                        )}
+                                      </td>
+                                      <td className="px-2.5 py-2 align-top whitespace-nowrap text-slate-400">
+                                        {row.timeRange}
+                                      </td>
+                                      <td className="px-2.5 py-2 align-top whitespace-nowrap font-medium">
+                                        {row.durVal != null ? `${row.durVal} min` : '—'}
+                                      </td>
+                                      <td className="px-2.5 py-2 align-top whitespace-nowrap font-medium">
+                                        {row.distVal != null
+                                          ? `${row.distVal.toFixed(2)} km`
+                                          : '—'}
+                                      </td>
+                                      <td className="px-2.5 py-2 align-top whitespace-nowrap font-medium">
+                                        {row.paceVal != null
+                                          ? `${row.paceVal.toFixed(1)} m/min`
+                                          : '—'}
+                                      </td>
+                                      <td className="px-2.5 py-2 align-top whitespace-nowrap">
+                                        {row.sprintsVal != null ? row.sprintsVal : '—'}
+                                      </td>
+                                      <td className="px-3 py-2 align-top whitespace-nowrap">
+                                        {row.ballsVal != null ? row.ballsVal : '—'}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </>
+                        );
+                      })()}
 
                     {/* Comparativa lado a lado: 1.ª Parte vs 2.ª Parte */}
                     {currentHalves && (() => {
@@ -1796,6 +1959,7 @@ export function SessionDetailModal({
           </form>
         </div>
         )}
+        </div>
       </div>
     </div>
   );
