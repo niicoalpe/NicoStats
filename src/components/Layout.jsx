@@ -33,8 +33,8 @@ export function Layout({
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-slate-800/80 bg-[#131A2A]/95">
         <div className="flex items-center gap-3 px-6 py-5 border-b border-slate-800/80">
           <img
-            src="/image_5.png"
-            alt="Footbar Personal Analytics"
+            src="/logo.png"
+            alt="NicoStats — Footbar Personal Analytics"
             className="h-10 w-10 shrink-0 rounded-xl object-cover"
           />
           <div className="min-w-0">
@@ -88,8 +88,8 @@ export function Layout({
       <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0B0F19]/85 px-3.5 py-2.5 backdrop-blur-xl md:hidden">
         <div className="flex min-w-0 items-center gap-2.5">
           <img
-            src="/image_5.png"
-            alt="Footbar Personal Analytics"
+            src="/logo.png"
+            alt="NicoStats — Footbar Personal Analytics"
             className="h-9 w-9 shrink-0 rounded-xl object-cover"
           />
           <div className="min-w-0 leading-tight">

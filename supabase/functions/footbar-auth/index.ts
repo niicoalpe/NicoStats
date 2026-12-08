@@ -18,6 +18,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse(
       { error: 'Método no permitido. Usa POST con { "code": "..." }.' },
       405,
+      req,
     );
   }
 
@@ -29,6 +30,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse(
         { error: 'El cuerpo de la petición debe ser un JSON válido.' },
         400,
+        req,
       );
     }
 
@@ -40,6 +42,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse(
         { error: 'Falta el parámetro obligatorio "code" de OAuth 2.0.' },
         400,
+        req,
       );
     }
 
@@ -55,6 +58,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             'Configuración incompleta en el servidor: faltan FOOTBAR_CLIENT_ID, FOOTBAR_CLIENT_SECRET o FOOTBAR_REDIRECT_URI.',
         },
         500,
+        req,
       );
     }
 
@@ -101,6 +105,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           status: tokenRes.status,
         },
         502,
+        req,
       );
     }
 
@@ -115,6 +120,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           footbar_error: tokenPayload.error ?? null,
         },
         tokenRes.status >= 400 && tokenRes.status < 500 ? 400 : 502,
+        req,
       );
     }
 
@@ -143,17 +149,22 @@ Deno.serve(async (req: Request): Promise<Response> => {
           details: dbError.message,
         },
         500,
+        req,
       );
     }
 
     // No exponemos access_token ni refresh_token al frontend
-    return jsonResponse({
-      ok: true,
-      message: 'Cuenta de Footbar vinculada correctamente.',
-      expires_at: expiresAt,
-      token_type: tokenPayload.token_type ?? 'Bearer',
-      scope: tokenPayload.scope ?? null,
-    });
+    return jsonResponse(
+      {
+        ok: true,
+        message: 'Cuenta de Footbar vinculada correctamente.',
+        expires_at: expiresAt,
+        token_type: tokenPayload.token_type ?? 'Bearer',
+        scope: tokenPayload.scope ?? null,
+      },
+      200,
+      req,
+    );
   } catch (err) {
     console.error('[footbar-auth] Error no controlado:', err);
     return jsonResponse(
@@ -162,6 +173,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         details: err instanceof Error ? err.message : String(err),
       },
       500,
+      req,
     );
   }
 });

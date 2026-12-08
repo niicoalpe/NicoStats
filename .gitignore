@@ -16,3 +16,6 @@ dist-ssr
 !.vscode/extensions.json
 .idea
 .DS_Store
+
+# Supabase local temp
+supabase/.temp/

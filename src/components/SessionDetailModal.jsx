@@ -1691,7 +1691,7 @@ export function SessionDetailModal({
               {/* Rival */}
               <label className="block space-y-1.5">
                 <span className="text-xs font-medium text-slate-300">
-                  Rival (`opponent`)
+                  Rival
                 </span>
                 <input
                   type="text"
@@ -1708,7 +1708,7 @@ export function SessionDetailModal({
               {/* Posición */}
               <label className="block space-y-1.5">
                 <span className="text-xs font-medium text-slate-300">
-                  Posición (`position`)
+                  Posición
                 </span>
                 <input
                   type="text"
@@ -1731,7 +1731,7 @@ export function SessionDetailModal({
               {/* Titular / Suplente */}
               <div className="space-y-1.5">
                 <span className="block text-xs font-medium text-slate-300">
-                  Participación (`is_starter`)
+                  Participación
                 </span>
                 <div className="grid grid-cols-3 gap-2">
                   {[
@@ -1767,7 +1767,7 @@ export function SessionDetailModal({
               {/* Superficie */}
               <div className="space-y-1.5">
                 <span className="block text-xs font-medium text-slate-300">
-                  Superficie (`surface`)
+                  Superficie
                 </span>
                 <select
                   value={form.surface}
@@ -1789,7 +1789,7 @@ export function SessionDetailModal({
               {/* Goles */}
               <div className="space-y-1.5">
                 <span className="block text-xs font-medium text-slate-300">
-                  Goles (`goals`)
+                  Goles
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -1825,7 +1825,7 @@ export function SessionDetailModal({
               {/* Asistencias */}
               <div className="space-y-1.5">
                 <span className="block text-xs font-medium text-slate-300">
-                  Asistencias (`assists`)
+                  Asistencias
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -1911,7 +1911,7 @@ export function SessionDetailModal({
             {/* Notas */}
             <label className="block space-y-1.5">
               <span className="text-xs font-medium text-slate-300">
-                Notas (`notes`)
+                Notas
               </span>
               <textarea
                 rows={3}

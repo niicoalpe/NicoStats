@@ -290,6 +290,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse(
       { error: 'Método no permitido. Usa POST o GET para sincronizar sesiones.' },
       405,
+      req,
     );
   }
 
@@ -311,6 +312,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           details: tokenError.message,
         },
         500,
+        req,
       );
     }
 
@@ -321,6 +323,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           requires_reauth: true,
         },
         401,
+        req,
       );
     }
 
@@ -356,12 +359,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
 
     if (validSessions.length === 0) {
-      return jsonResponse({
-        ok: true,
-        synced: 0,
-        token_refreshed: tokenRefreshed,
-        message: 'No se encontraron sesiones en Footbar para sincronizar.',
-      });
+      return jsonResponse(
+        {
+          ok: true,
+          synced: 0,
+          token_refreshed: tokenRefreshed,
+          message: 'No se encontraron sesiones en Footbar para sincronizar.',
+        },
+        200,
+        req,
+      );
     }
 
     // 3b. Obtener el detalle completo de cada sesión (/v2/session/detail/?id=...)
@@ -448,6 +455,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           details: upsertError.message,
         },
         500,
+        req,
       );
     }
 
@@ -513,18 +521,22 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const importedCount = footbarIds.filter((id) => !rpeByFootbarId.has(id)).length;
     const updatedCount = upsertRows.length - importedCount;
 
-    return jsonResponse({
-      ok: true,
-      synced: upsertRows.length,
-      imported: importedCount,
-      updated: updatedCount,
-      ai_analyzed: aiAnalyzedCount,
-      token_refreshed: tokenRefreshed,
-      message:
-        importedCount > 0
-          ? `${importedCount} sesiones nuevas importadas (${upsertRows.length} sincronizadas en total).`
-          : `${upsertRows.length} sesiones sincronizadas correctamente desde Footbar (sin sesiones nuevas).`,
-    });
+    return jsonResponse(
+      {
+        ok: true,
+        synced: upsertRows.length,
+        imported: importedCount,
+        updated: updatedCount,
+        ai_analyzed: aiAnalyzedCount,
+        token_refreshed: tokenRefreshed,
+        message:
+          importedCount > 0
+            ? `${importedCount} sesiones nuevas importadas (${upsertRows.length} sincronizadas en total).`
+            : `${upsertRows.length} sesiones sincronizadas correctamente desde Footbar (sin sesiones nuevas).`,
+      },
+      200,
+      req,
+    );
   } catch (err) {
     if (err instanceof FootbarAuthError) {
       return jsonResponse(
@@ -533,6 +545,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           requires_reauth: err.requiresReauth,
         },
         err.status,
+        req,
       );
     }
 
@@ -543,6 +556,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         details: err instanceof Error ? err.message : String(err),
       },
       500,
+      req,
     );
   }
 });

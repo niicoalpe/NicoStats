@@ -13,6 +13,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse(
       { ok: false, error: 'Método no permitido. Usa POST con { sessionId }.' },
       405,
+      req,
     );
   }
 
@@ -24,6 +25,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse(
         { ok: false, error: 'Cuerpo JSON inválido. Envía { "sessionId": "..." }.' },
         400,
+        req,
       );
     }
 
@@ -33,6 +35,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse(
         { ok: false, error: 'Falta el parámetro obligatorio sessionId.' },
         400,
+        req,
       );
     }
 
@@ -54,6 +57,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           details: sessionError.message,
         },
         500,
+        req,
       );
     }
 
@@ -61,6 +65,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse(
         { ok: false, error: 'Sesión no encontrada.' },
         404,
+        req,
       );
     }
 
@@ -97,6 +102,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             'No se pudo generar el análisis IA. Verifica que GEMINI_API_KEY esté configurada en Supabase.',
         },
         503,
+        req,
       );
     }
 
@@ -115,14 +121,19 @@ Deno.serve(async (req: Request): Promise<Response> => {
           details: updateError.message,
         },
         500,
+        req,
       );
     }
 
-    return jsonResponse({
-      ok: true,
-      sessionId,
-      ai_analysis: analysis,
-    });
+    return jsonResponse(
+      {
+        ok: true,
+        sessionId,
+        ai_analysis: analysis,
+      },
+      200,
+      req,
+    );
   } catch (err) {
     console.error('[analyze-session] Error no controlado:', err);
     return jsonResponse(
@@ -132,6 +143,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         details: err instanceof Error ? err.message : String(err),
       },
       500,
+      req,
     );
   }
 });

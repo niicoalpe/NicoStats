@@ -9,11 +9,11 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['image_5.png'],
+      includeAssets: ['logo.png'],
       manifest: {
-        name: 'Footbar Personal Analytics',
-        short_name: 'FootbarStats',
-        description: 'Análisis personal de rendimiento futbolístico, carga ACWR y récords históricos.',
+        name: 'NicoStats — Footbar Personal Analytics',
+        short_name: 'NicoStats',
+        description: 'PWA de analítica personal de rendimiento futbolístico, carga ACWR, análisis IA y récords históricos.',
         theme_color: '#0B0F19',
         background_color: '#0B0F19',
         display: 'standalone',
@@ -22,13 +22,13 @@ export default defineConfig({
         start_url: '/',
         icons: [
           {
-            src: '/image_5.png',
+            src: '/logo.png',
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any maskable',
           },
           {
-            src: '/image_5.png',
+            src: '/logo.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any maskable',

@@ -1,8 +1,8 @@
 {
   "name": "nicostats",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "private": true,
+  "description": "PWA de analítica personal de fútbol con integración Footbar OAuth 2.0, carga ACWR y análisis IA con Gemini",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -10,7 +10,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "module",
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
