@@ -15,6 +15,7 @@ import {
 import {
   calculateWorkloadScore,
   getEffectiveSession,
+  isMatchSession,
 } from '../utils/metrics';
 import { SessionDetailModal } from '../components/SessionDetailModal';
 import { MetricsModeToggle } from '../components/MetricsModeToggle';
@@ -124,12 +125,10 @@ function getRpeBadgeStyle(rpe) {
 }
 
 function getDisplayOpponent(session) {
+  if (!isMatchSession(session)) return null;
   const raw = typeof session.opponent === 'string' ? session.opponent.trim() : '';
   if (!raw) return null;
-  if (
-    session.type === 'Entrenamiento' &&
-    raw.toLowerCase() === 'entrenamiento'
-  ) {
+  if (raw.toLowerCase() === 'entrenamiento') {
     return null;
   }
   return raw;
@@ -172,7 +171,8 @@ export function Sessions({
         const matchesSearch =
           !q ||
           (session.title || '').toLowerCase().includes(q) ||
-          (session.opponent || '').toLowerCase().includes(q);
+          (isMatchSession(session) &&
+            (session.opponent || '').toLowerCase().includes(q));
         return matchesType && matchesMonth && matchesSearch;
       })
       .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
@@ -459,13 +459,14 @@ export function Sessions({
       {/* Listado de tarjetas de sesión ordenadas por fecha descendente */}
       <div className="space-y-3">
         {filteredSessions.map((rawSession) => {
+          const isMatch = isMatchSession(rawSession);
           const session = getEffectiveSession(rawSession, metricsMode);
-          const opponent = getDisplayOpponent(session);
+          const opponent = isMatch ? getDisplayOpponent(session) : null;
           const goals = Number(session.goals ?? 0);
           const assists = Number(session.assists ?? 0);
           const rpeBadge = getRpeBadgeStyle(session.rpe);
           const hasRealMetrics = Boolean(
-            metricsMode === 'real' && rawSession.ai_analysis?.real_metrics
+            isMatch && metricsMode === 'real' && rawSession.ai_analysis?.real_metrics
           );
 
           return (
@@ -527,10 +528,12 @@ export function Sessions({
                     {session.sprints ?? 0} sprints
                   </span>
 
-                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B0F19]/70 px-2.5 py-1.5 text-xs font-medium text-slate-200">
-                    <Trophy className="h-3.5 w-3.5 text-sky-400" />
-                    {goals}G · {assists}A
-                  </span>
+                  {isMatch && (
+                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B0F19]/70 px-2.5 py-1.5 text-xs font-medium text-slate-200">
+                      <Trophy className="h-3.5 w-3.5 text-sky-400" />
+                      {goals}G · {assists}A
+                    </span>
+                  )}
 
                   <span
                     className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold ${rpeBadge.className}`}

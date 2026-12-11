@@ -161,10 +161,13 @@ export function SessionDetailModal({
   const [activeTab, setActiveTab] = useState('detail');
   const [compareSessionId, setCompareSessionId] = useState('');
 
+  const isMatch = session ? isMatchSession(session) : false;
+
   const comparableSessions = useMemo(() => {
     if (!session || !Array.isArray(allSessions)) return [];
+    const currentIsMatch = isMatchSession(session);
     return [...allSessions]
-      .filter((s) => s && s.id !== session.id)
+      .filter((s) => s && s.id !== session.id && isMatchSession(s) === currentIsMatch)
       .sort((a, b) =>
         String(b.date || b.created_at || '').localeCompare(
           String(a.date || a.created_at || '')
@@ -195,16 +198,15 @@ export function SessionDetailModal({
     setAiError(null);
     setActiveTab('detail');
 
+    const currentIsMatch = isMatchSession(session);
     const others = (Array.isArray(allSessions) ? allSessions : [])
-      .filter((s) => s && s.id !== session.id)
+      .filter((s) => s && s.id !== session.id && isMatchSession(s) === currentIsMatch)
       .sort((a, b) =>
         String(b.date || b.created_at || '').localeCompare(
           String(a.date || a.created_at || '')
         )
       );
-    const preferred =
-      others.find((s) => s.type === session.type) || others[0] || null;
-    setCompareSessionId(preferred?.id ? String(preferred.id) : '');
+    setCompareSessionId(others[0]?.id ? String(others[0].id) : '');
   }, [session?.id]);
 
   useEffect(() => {
@@ -315,11 +317,11 @@ export function SessionDetailModal({
     setSaveSuccess(false);
 
     const payload = {
-      opponent: form.opponent.trim() || null,
+      opponent: isMatch ? form.opponent.trim() || null : null,
       position: form.position.trim() || null,
-      is_starter: form.is_starter,
-      goals: Math.max(0, Number(form.goals) || 0),
-      assists: Math.max(0, Number(form.assists) || 0),
+      is_starter: isMatch ? form.is_starter : null,
+      goals: isMatch ? Math.max(0, Number(form.goals) || 0) : 0,
+      assists: isMatch ? Math.max(0, Number(form.assists) || 0) : 0,
       rpe: form.rpe != null ? Math.min(10, Math.max(1, Number(form.rpe))) : null,
       surface: form.surface.trim() || null,
       notes: form.notes.trim() || null,
@@ -382,7 +384,7 @@ export function SessionDetailModal({
               >
                 {session.title}
               </h3>
-              {form.opponent.trim() && (
+              {isMatch && form.opponent.trim() && (
                 <p className="truncate text-xs font-medium text-slate-300">
                   Rival: <span className="text-white">{form.opponent}</span>
                 </p>
@@ -436,20 +438,22 @@ export function SessionDetailModal({
             return (
               <div className="p-6">
                 <div className="rounded-2xl border border-dashed border-slate-800 bg-[#0B0F19]/70 p-8 text-center text-sm text-slate-400">
-                  No hay otras sesiones guardadas para comparar todavía.
+                  {isMatch
+                    ? 'Necesitas al menos 2 partidos para comparar.'
+                    : 'Necesitas al menos 2 entrenamientos para comparar.'}
                 </div>
               </div>
             );
           }
 
           const currentIntensity =
-            metricsMode === 'real' && realMetrics?.intensity_m_min != null
+            isMatch && metricsMode === 'real' && realMetrics?.intensity_m_min != null
               ? Number(realMetrics.intensity_m_min)
               : getSessionIntensityMPerMin(effectiveSession);
           const comparedRealMetrics =
             comparedSessionRaw.ai_analysis?.real_metrics || null;
           const comparedIntensity =
-            metricsMode === 'real' && comparedRealMetrics?.intensity_m_min != null
+            isMatch && metricsMode === 'real' && comparedRealMetrics?.intensity_m_min != null
               ? Number(comparedRealMetrics.intensity_m_min)
               : getSessionIntensityMPerMin(comparedEffectiveSession);
 
@@ -547,6 +551,28 @@ export function SessionDetailModal({
               higherIsBetter: true,
               hideZeroAsDash: true,
             },
+            ...(isMatch
+              ? [
+                  {
+                    key: 'goals',
+                    label: 'Goles',
+                    unit: '',
+                    decimals: 0,
+                    current: Math.max(0, Number(form.goals ?? 0)),
+                    compared: Math.max(0, Number(comparedSessionRaw.goals ?? 0)),
+                    higherIsBetter: true,
+                  },
+                  {
+                    key: 'assists',
+                    label: 'Asistencias',
+                    unit: '',
+                    decimals: 0,
+                    current: Math.max(0, Number(form.assists ?? 0)),
+                    compared: Math.max(0, Number(comparedSessionRaw.assists ?? 0)),
+                    higherIsBetter: true,
+                  },
+                ]
+              : []),
             {
               key: 'workload',
               label: 'Carga (Workload)',
@@ -630,8 +656,11 @@ export function SessionDetailModal({
                       Comparativa lado a lado
                     </h4>
                     <p className="text-xs text-slate-400">
-                      Elige cualquier sesión guardada para contrastar tus métricas{' '}
-                      ({metricsMode === 'real' ? 'modo juego real' : 'sensor completo'}).
+                      {isMatch
+                        ? `Elige otro partido guardado para contrastar tus métricas (${
+                            metricsMode === 'real' ? 'modo juego real' : 'sensor completo'
+                          }).`
+                        : 'Elige otro entrenamiento guardado para contrastar tus métricas (sesión completa).'}
                     </p>
                   </div>
                 </div>
@@ -646,11 +675,11 @@ export function SessionDetailModal({
                     className="w-full rounded-xl border border-slate-700 bg-[#131A2A] px-3 py-2.5 text-sm text-white focus:border-[#10B981] focus:outline-none cursor-pointer"
                   >
                     {comparableSessions.map((item) => {
-                      const opp = resolveSessionOpponent(item);
+                      const opp = isMatch ? resolveSessionOpponent(item) : null;
                       const labelExtra =
-                        opp && opp !== item.title
+                        isMatch && opp && opp !== item.title
                           ? `${item.title} (vs ${opp})`
-                          : item.title || opp;
+                          : item.title || opp || 'Sesión';
                       return (
                         <option key={item.id} value={String(item.id)}>
                           {formatDateEs(item.date)} · {item.type || 'Sesión'} ·{' '}
@@ -946,7 +975,7 @@ export function SessionDetailModal({
               <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                 Métricas Físicas
               </h4>
-              {realMetrics && (
+              {isMatch && realMetrics && (
                 <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                   {metricsMode === 'real'
                     ? 'Mostrando juego real IA'
@@ -993,8 +1022,8 @@ export function SessionDetailModal({
               />
             </div>
 
-            {/* Comparativa rápida Juego real vs Sensor total */}
-            {realMetrics && (
+            {/* Comparativa rápida Juego real vs Sensor total (solo partidos) */}
+            {isMatch && realMetrics && (
               <div className="rounded-xl border border-emerald-500/20 bg-[#0B0F19]/80 p-3.5">
                 <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
@@ -1061,7 +1090,11 @@ export function SessionDetailModal({
             <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
               Métricas Técnicas
             </h4>
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div
+              className={`grid grid-cols-2 gap-2.5 ${
+                isMatch ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+              }`}
+            >
               <MetricTile
                 icon={Target}
                 label="Pases"
@@ -1080,12 +1113,14 @@ export function SessionDetailModal({
                 value={shotSpeedKmh > 0 ? `${shotSpeedKmh.toFixed(1)} km/h` : '—'}
                 accentClass="text-rose-400"
               />
-              <MetricTile
-                icon={Trophy}
-                label="Goles / Asist."
-                value={`${form.goals}G · ${form.assists}A`}
-                accentClass="text-[#10B981]"
-              />
+              {isMatch && (
+                <MetricTile
+                  icon={Trophy}
+                  label="Goles / Asist."
+                  value={`${form.goals}G · ${form.assists}A`}
+                  accentClass="text-[#10B981]"
+                />
+              )}
             </div>
           </section>
 
@@ -1161,11 +1196,12 @@ export function SessionDetailModal({
                   )}
                 </div>
 
-                {/* Desglose por Fases y Partes */}
-                {((Array.isArray(aiAnalysis.detected_phases) &&
-                  aiAnalysis.detected_phases.length > 0) ||
-                  realMetrics ||
-                  currentHalves) && (
+                {/* Desglose por Fases y Partes (solo partidos) */}
+                {isMatch &&
+                  ((Array.isArray(aiAnalysis.detected_phases) &&
+                    aiAnalysis.detected_phases.length > 0) ||
+                    realMetrics ||
+                    currentHalves) && (
                   <div className="space-y-3 rounded-xl border border-slate-800/90 bg-[#131A2A]/60 p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
@@ -1688,22 +1724,24 @@ export function SessionDetailModal({
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {/* Rival */}
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-slate-300">
-                  Rival
-                </span>
-                <input
-                  type="text"
-                  value={form.opponent}
-                  onChange={(e) => {
-                    setSaveSuccess(false);
-                    setForm((prev) => ({ ...prev, opponent: e.target.value }));
-                  }}
-                  placeholder="Ej: Atlético Norte"
-                  className="w-full rounded-xl border border-slate-700 bg-[#131A2A] px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-[#10B981] focus:outline-none"
-                />
-              </label>
+              {/* Rival (solo partidos) */}
+              {isMatch && (
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-slate-300">
+                    Rival
+                  </span>
+                  <input
+                    type="text"
+                    value={form.opponent}
+                    onChange={(e) => {
+                      setSaveSuccess(false);
+                      setForm((prev) => ({ ...prev, opponent: e.target.value }));
+                    }}
+                    placeholder="Ej: Atlético Norte"
+                    className="w-full rounded-xl border border-slate-700 bg-[#131A2A] px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-[#10B981] focus:outline-none"
+                  />
+                </label>
+              )}
 
               {/* Posición */}
               <label className="block space-y-1.5">
@@ -1728,41 +1766,43 @@ export function SessionDetailModal({
                 </datalist>
               </label>
 
-              {/* Titular / Suplente */}
-              <div className="space-y-1.5">
-                <span className="block text-xs font-medium text-slate-300">
-                  Participación
-                </span>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { label: 'Titular', value: true },
-                    { label: 'Suplente', value: false },
-                    { label: 'Sin definir', value: null },
-                  ].map((option) => {
-                    const active = form.is_starter === option.value;
-                    return (
-                      <button
-                        key={option.label}
-                        type="button"
-                        onClick={() => {
-                          setSaveSuccess(false);
-                          setForm((prev) => ({
-                            ...prev,
-                            is_starter: option.value,
-                          }));
-                        }}
-                        className={`rounded-xl border px-2.5 py-2 text-xs font-medium transition cursor-pointer ${
-                          active
-                            ? 'border-[#10B981] bg-[#10B981]/15 text-[#10B981]'
-                            : 'border-slate-700 bg-[#131A2A] text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {option.label}
-                      </button>
-                    );
-                  })}
+              {/* Titular / Suplente (solo partidos) */}
+              {isMatch && (
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-slate-300">
+                    Participación
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { label: 'Titular', value: true },
+                      { label: 'Suplente', value: false },
+                      { label: 'Sin definir', value: null },
+                    ].map((option) => {
+                      const active = form.is_starter === option.value;
+                      return (
+                        <button
+                          key={option.label}
+                          type="button"
+                          onClick={() => {
+                            setSaveSuccess(false);
+                            setForm((prev) => ({
+                              ...prev,
+                              is_starter: option.value,
+                            }));
+                          }}
+                          className={`rounded-xl border px-2.5 py-2 text-xs font-medium transition cursor-pointer ${
+                            active
+                              ? 'border-[#10B981] bg-[#10B981]/15 text-[#10B981]'
+                              : 'border-slate-700 bg-[#131A2A] text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Superficie */}
               <div className="space-y-1.5">
@@ -1786,77 +1826,82 @@ export function SessionDetailModal({
                 </select>
               </div>
 
-              {/* Goles */}
-              <div className="space-y-1.5">
-                <span className="block text-xs font-medium text-slate-300">
-                  Goles
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleStep('goals', -1)}
-                    className="h-9 w-9 rounded-xl border border-slate-700 bg-[#131A2A] text-base font-bold text-slate-300 transition hover:border-slate-600 hover:text-white cursor-pointer"
-                  >
-                    −
-                  </button>
-                  <input
-                    type="number"
-                    min="0"
-                    value={form.goals}
-                    onChange={(e) => {
-                      setSaveSuccess(false);
-                      setForm((prev) => ({
-                        ...prev,
-                        goals: Math.max(0, Number(e.target.value) || 0),
-                      }));
-                    }}
-                    className="w-full rounded-xl border border-slate-700 bg-[#131A2A] px-3 py-1.5 text-center text-sm font-semibold text-white focus:border-[#10B981] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleStep('goals', 1)}
-                    className="h-9 w-9 rounded-xl border border-slate-700 bg-[#131A2A] text-base font-bold text-slate-300 transition hover:border-slate-600 hover:text-white cursor-pointer"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
+              {/* Goles y Asistencias (solo partidos) */}
+              {isMatch && (
+                <>
+                  {/* Goles */}
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-medium text-slate-300">
+                      Goles
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleStep('goals', -1)}
+                        className="h-9 w-9 rounded-xl border border-slate-700 bg-[#131A2A] text-base font-bold text-slate-300 transition hover:border-slate-600 hover:text-white cursor-pointer"
+                      >
+                        −
+                      </button>
+                      <input
+                        type="number"
+                        min="0"
+                        value={form.goals}
+                        onChange={(e) => {
+                          setSaveSuccess(false);
+                          setForm((prev) => ({
+                            ...prev,
+                            goals: Math.max(0, Number(e.target.value) || 0),
+                          }));
+                        }}
+                        className="w-full rounded-xl border border-slate-700 bg-[#131A2A] px-3 py-1.5 text-center text-sm font-semibold text-white focus:border-[#10B981] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleStep('goals', 1)}
+                        className="h-9 w-9 rounded-xl border border-slate-700 bg-[#131A2A] text-base font-bold text-slate-300 transition hover:border-slate-600 hover:text-white cursor-pointer"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
 
-              {/* Asistencias */}
-              <div className="space-y-1.5">
-                <span className="block text-xs font-medium text-slate-300">
-                  Asistencias
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleStep('assists', -1)}
-                    className="h-9 w-9 rounded-xl border border-slate-700 bg-[#131A2A] text-base font-bold text-slate-300 transition hover:border-slate-600 hover:text-white cursor-pointer"
-                  >
-                    −
-                  </button>
-                  <input
-                    type="number"
-                    min="0"
-                    value={form.assists}
-                    onChange={(e) => {
-                      setSaveSuccess(false);
-                      setForm((prev) => ({
-                        ...prev,
-                        assists: Math.max(0, Number(e.target.value) || 0),
-                      }));
-                    }}
-                    className="w-full rounded-xl border border-slate-700 bg-[#131A2A] px-3 py-1.5 text-center text-sm font-semibold text-white focus:border-[#10B981] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleStep('assists', 1)}
-                    className="h-9 w-9 rounded-xl border border-slate-700 bg-[#131A2A] text-base font-bold text-slate-300 transition hover:border-slate-600 hover:text-white cursor-pointer"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
+                  {/* Asistencias */}
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-medium text-slate-300">
+                      Asistencias
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleStep('assists', -1)}
+                        className="h-9 w-9 rounded-xl border border-slate-700 bg-[#131A2A] text-base font-bold text-slate-300 transition hover:border-slate-600 hover:text-white cursor-pointer"
+                      >
+                        −
+                      </button>
+                      <input
+                        type="number"
+                        min="0"
+                        value={form.assists}
+                        onChange={(e) => {
+                          setSaveSuccess(false);
+                          setForm((prev) => ({
+                            ...prev,
+                            assists: Math.max(0, Number(e.target.value) || 0),
+                          }));
+                        }}
+                        className="w-full rounded-xl border border-slate-700 bg-[#131A2A] px-3 py-1.5 text-center text-sm font-semibold text-white focus:border-[#10B981] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleStep('assists', 1)}
+                        className="h-9 w-9 rounded-xl border border-slate-700 bg-[#131A2A] text-base font-bold text-slate-300 transition hover:border-slate-600 hover:text-white cursor-pointer"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Selector visual RPE del 1 al 10 */}

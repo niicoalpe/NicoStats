@@ -1175,14 +1175,32 @@ function computeHalvesComparison(
   };
 }
 
-function buildCompactSessionContext(s: SessionForAi) {
-  return {
+export function isTrainingSession(session?: { type?: string | null } | null): boolean {
+  const raw = String(session?.type ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  if (!raw) return false;
+  return (
+    raw.includes('entren') ||
+    raw.includes('train') ||
+    (!raw.includes('partido') && !raw.includes('match'))
+  );
+}
+
+export function resolveNormalizedSessionType(
+  session?: { type?: string | null } | null,
+): 'Partido' | 'Entrenamiento' {
+  return isTrainingSession(session) ? 'Entrenamiento' : 'Partido';
+}
+
+function buildCompactSessionContext(s: SessionForAi, isTraining = false) {
+  const base = {
     date: s.date ?? null,
-    type: s.type ?? 'Partido',
+    type: isTraining ? 'Entrenamiento' : (s.type ?? 'Partido'),
     title: s.title ?? null,
-    opponent: s.opponent ?? null,
     position: s.position ?? null,
-    is_starter: s.is_starter ?? null,
     surface: s.surface ?? null,
     duration_minutes: s.duration_minutes ?? 0,
     distance_km: s.distance_km ?? 0,
@@ -1193,11 +1211,21 @@ function buildCompactSessionContext(s: SessionForAi) {
     time_with_ball_seconds: s.time_with_ball_seconds ?? 0,
     passes: s.passes ?? 0,
     shots: s.shots ?? 0,
-    goals: s.goals ?? 0,
-    assists: s.assists ?? 0,
     rpe: s.rpe ?? null,
     workload_score: s.workload_score ?? 0,
     notes: s.notes ?? null,
+  };
+
+  if (isTraining) {
+    return base;
+  }
+
+  return {
+    ...base,
+    opponent: s.opponent ?? null,
+    is_starter: s.is_starter ?? null,
+    goals: s.goals ?? 0,
+    assists: s.assists ?? 0,
   };
 }
 
@@ -1219,53 +1247,81 @@ export async function generateSessionAiAnalysis(
     return null;
   }
 
+  const isTraining = isTrainingSession(session);
+  const filteredRecentSameType = recentSameTypeSessions.filter(
+    (s) => Boolean(s) && isTrainingSession(s) === isTraining,
+  );
+
   const rawJson =
     session.raw_json && typeof session.raw_json === 'object' ? session.raw_json : null;
   const normalized = normalizeFiveMinBlocks(session);
   const formattedBlocks = formatBlocksForPrompt(normalized.blocks);
 
-  const systemInstruction = [
-    'Eres un analista táctico de fútbol y preparador físico de alto rendimiento en España.',
-    'Hablas en español de España, de tú a tú, con tono directo, realista, constructivo y exigente (nada de adulación vacía ni frases genéricas).',
-    'Adapta el criterio obligatoriamente según si la sesión es Partido o Entrenamiento:',
-    '- En Partido evalúa competitividad, gestión de esfuerzo entre 1.ª y 2.ª parte, impacto real (goles, asistencias, tiros, pases, intensidad) y si fue titular o suplente (is_starter).',
-    '- En Entrenamiento evalúa ritmo por minuto, calidad de sprints, carga neuromuscular y transferencia al partido, sin penalizar que el volumen total sea menor que un partido.',
-    'Ten en cuenta SIEMPRE todos los campos manuales cuando existan: opponent (rival), is_starter (titular/suplente), position (ej. CAD, CAI, MC, DC...), surface (césped artificial/natural/sala/tierra), goals, assists, rpe (1-10) y notes.',
-    'Si notes menciona cualquier molestia, dolor, pinchazo, sobrecarga o lesión, destácalo obligatoriamente en warnings y adapta recovery_tip.',
-    'Si el payload incluye `blocks_5min` (bloques numerados del 0 al N-1 con formato "[i] HH:MM | dist: Xm (alta: Ym) | sprints: Z | balones: W"):',
-    '- Analiza cronológicamente los saltos reales de distancia (dist) y alta intensidad (alta) para detectar con precisión las fases "Calentamiento", "1.ª Parte", "Descanso", "2.ª Parte" y "Final":',
-    '  * Los bloques con < 30 m en mitad del partido son Descanso (NUNCA incluirlos en 1.ª ni 2.ª parte).',
-    '  * Los bloques iniciales con menor ritmo o sin actividad antes del pitido inicial son Calentamiento.',
-    '  * Los bloques finales que caen bruscamente de distancia (< 150 m) tras el partido son Final / vuelta a la calma.',
-    '- Asigna los bloques mediante sus ÍNDICES ENTEROS (0, 1, 2, ...), NUNCA con timestamps ISO ni strings.',
-    '- En cada elemento de detected_phases devuelve obligatoriamente:',
-    '  * "phase": "Calentamiento" | "1.ª Parte" | "Descanso" | "2.ª Parte" | "Final"',
-    '  * "is_playing_time": boolean (true SOLO para "1.ª Parte" y "2.ª Parte" en partidos, o bloques activos reales en entrenamientos; false para Calentamiento, Descanso y Final).',
-    '  * "time_range": "HH:MM - HH:MM" usando las horas locales exactas de los bloques de esa fase.',
-    '  * "block_indices": array de índices enteros [2, 3, 4, ...] correspondientes a los números [i] de blocks_5min (sin solapar bloques entre fases).',
-    '  * "summary": análisis IA concreto de esa fase/parte. Para "1.ª Parte" y "2.ª Parte" escribe 2-3 frases útiles con lectura de ritmo, sprints, participación con balón y gestión física; para Calentamiento/Descanso/Final, 1 frase breve.',
-    '- Devuelve también `active_block_indices` como array de índices enteros coincidiendo con la unión de `block_indices` de las fases con `is_playing_time: true`.',
-    '- Si `blocks_5min` está vacío, devuelve `active_block_indices: []` y `detected_phases: []`.',
-    'Devuelve ESTRICTAMENTE un objeto JSON válido con estas claves exactas:',
-    '{',
-    '  "headline": "Resumen directo en 1 frase del rendimiento real",',
-    '  "real_match_summary": "Lectura breve separando calentamiento/descanso del tiempo real de juego",',
-    '  "active_block_indices": [2, 3, 4, 5, 6, 7, 8, 9],',
-    '  "detected_phases": [',
-    '    { "phase": "Calentamiento", "is_playing_time": false, "time_range": "19:29 - 19:39", "block_indices": [0, 1], "summary": "Activación progresiva previa al inicio." },',
-    '    { "phase": "1.ª Parte", "is_playing_time": true, "time_range": "19:39 - 20:19", "block_indices": [2, 3, 4, 5, 6, 7, 8, 9], "summary": "2-3 frases concretas sobre ritmo, sprints y participación en la primera mitad." }',
-    '  ],',
-    '  "positives": ["Punto fuerte concreto con dato"],',
-    '  "warnings": ["Aviso de fatiga, RPE, superficie o gestión de esfuerzo"],',
-    '  "negatives": ["Aspecto concreto a mejorar con dato"],',
-    '  "tactical_tip": "Consejo táctico/físico accionable para la próxima sesión",',
-    '  "recovery_tip": "Recomendación breve de recuperación según carga, superficie y RPE"',
-    '}',
-  ].join('\n');
+  const systemInstruction = isTraining
+    ? [
+        'Eres un preparador físico de alto rendimiento y analista de fútbol en España.',
+        'Hablas en español de España, de tú a tú, con tono directo, realista, constructivo y exigente (nada de adulación vacía ni frases genéricas).',
+        'IMPORTANTE: Esta sesión es un ENTRENAMIENTO (NO es un partido).',
+        '- NO menciones NUNCA rival, marcador, goles, asistencias, titular/suplente ni 1.ª/2.ª parte en ningún campo.',
+        '- Compara el rendimiento ÚNICAMENTE con los entrenamientos anteriores incluidos en `recent_same_type_sessions` (si existen), nunca con partidos.',
+        '- Enfoca el análisis en: carga física (workload), intensidad media (m/min), sprints, distancia de alta intensidad, volumen de trabajo, participación técnica con balón (pases, tiros, velocidad punta) y recuperación.',
+        '- Ten en cuenta los campos manuales cuando existan: position (ej. CAD, CAI, MC, DC...), surface (césped artificial/natural/sala/tierra), rpe (1-10) y notes.',
+        '- Si notes menciona cualquier molestia, dolor, pinchazo, sobrecarga o lesión, destácalo obligatoriamente en warnings y adapta recovery_tip.',
+        '- Si el payload incluye `blocks_5min`, puedes usarlos solo para comentar picos o caídas de intensidad durante la sesión en `real_match_summary`, pero NO dividas el entrenamiento en fases de partido ni en 1.ª/2.ª parte.',
+        '- Devuelve SIEMPRE `"active_block_indices": []` y `"detected_phases": []` en entrenamientos.',
+        'Devuelve ESTRICTAMENTE un objeto JSON válido con estas claves exactas:',
+        '{',
+        '  "headline": "Resumen directo en 1 frase de la carga, intensidad y calidad del entrenamiento",',
+        '  "real_match_summary": "Lectura breve del volumen de trabajo, ritmo (m/min), picos de intensidad y estímulo neuromuscular de la sesión completa",',
+        '  "active_block_indices": [],',
+        '  "detected_phases": [],',
+        '  "positives": ["Punto fuerte concreto con dato físico/técnico"],',
+        '  "warnings": ["Aviso de carga, RPE, superficie o gestión de fatiga"],',
+        '  "negatives": ["Aspecto concreto a mejorar con dato"],',
+        '  "tactical_tip": "Consejo físico/técnico accionable para el próximo entrenamiento",',
+        '  "recovery_tip": "Recomendación breve de recuperación según carga, superficie y RPE"',
+        '}',
+      ].join('\n')
+    : [
+        'Eres un analista táctico de fútbol y preparador físico de alto rendimiento en España.',
+        'Hablas en español de España, de tú a tú, con tono directo, realista, constructivo y exigente (nada de adulación vacía ni frases genéricas).',
+        'Esta sesión es un PARTIDO. Evalúa competitividad, gestión de esfuerzo entre 1.ª y 2.ª parte, impacto real (goles, asistencias, tiros, pases, intensidad) y si fue titular o suplente (is_starter), comparando únicamente con los partidos anteriores de `recent_same_type_sessions`.',
+        'Ten en cuenta SIEMPRE todos los campos manuales cuando existan: opponent (rival), is_starter (titular/suplente), position (ej. CAD, CAI, MC, DC...), surface (césped artificial/natural/sala/tierra), goals, assists, rpe (1-10) y notes.',
+        'Si notes menciona cualquier molestia, dolor, pinchazo, sobrecarga o lesión, destácalo obligatoriamente en warnings y adapta recovery_tip.',
+        'Si el payload incluye `blocks_5min` (bloques numerados del 0 al N-1 con formato "[i] HH:MM | dist: Xm (alta: Ym) | sprints: Z | balones: W"):',
+        '- Analiza cronológicamente los saltos reales de distancia (dist) y alta intensidad (alta) para detectar con precisión las fases "Calentamiento", "1.ª Parte", "Descanso", "2.ª Parte" y "Final":',
+        '  * Los bloques con < 30 m en mitad del partido son Descanso (NUNCA incluirlos en 1.ª ni 2.ª parte).',
+        '  * Los bloques iniciales con menor ritmo o sin actividad antes del pitido inicial son Calentamiento.',
+        '  * Los bloques finales que caen bruscamente de distancia (< 150 m) tras el partido son Final / vuelta a la calma.',
+        '- Asigna los bloques mediante sus ÍNDICES ENTEROS (0, 1, 2, ...), NUNCA con timestamps ISO ni strings.',
+        '- En cada elemento de detected_phases devuelve obligatoriamente:',
+        '  * "phase": "Calentamiento" | "1.ª Parte" | "Descanso" | "2.ª Parte" | "Final"',
+        '  * "is_playing_time": boolean (true SOLO para "1.ª Parte" y "2.ª Parte"; false para Calentamiento, Descanso y Final).',
+        '  * "time_range": "HH:MM - HH:MM" usando las horas locales exactas de los bloques de esa fase.',
+        '  * "block_indices": array de índices enteros [2, 3, 4, ...] correspondientes a los números [i] de blocks_5min (sin solapar bloques entre fases).',
+        '  * "summary": análisis IA concreto de esa fase/parte. Para "1.ª Parte" y "2.ª Parte" escribe 2-3 frases útiles con lectura de ritmo, sprints, participación con balón y gestión física; para Calentamiento/Descanso/Final, 1 frase breve.',
+        '- Devuelve también `active_block_indices` como array de índices enteros coincidiendo con la unión de `block_indices` de las fases con `is_playing_time: true`.',
+        '- Si `blocks_5min` está vacío, devuelve `active_block_indices: []` y `detected_phases: []`.',
+        'Devuelve ESTRICTAMENTE un objeto JSON válido con estas claves exactas:',
+        '{',
+        '  "headline": "Resumen directo en 1 frase del rendimiento real",',
+        '  "real_match_summary": "Lectura breve separando calentamiento/descanso del tiempo real de juego",',
+        '  "active_block_indices": [2, 3, 4, 5, 6, 7, 8, 9],',
+        '  "detected_phases": [',
+        '    { "phase": "Calentamiento", "is_playing_time": false, "time_range": "19:29 - 19:39", "block_indices": [0, 1], "summary": "Activación progresiva previa al inicio." },',
+        '    { "phase": "1.ª Parte", "is_playing_time": true, "time_range": "19:39 - 20:19", "block_indices": [2, 3, 4, 5, 6, 7, 8, 9], "summary": "2-3 frases concretas sobre ritmo, sprints y participación en la primera mitad." }',
+        '  ],',
+        '  "positives": ["Punto fuerte concreto con dato"],',
+        '  "warnings": ["Aviso de fatiga, RPE, superficie o gestión de esfuerzo"],',
+        '  "negatives": ["Aspecto concreto a mejorar con dato"],',
+        '  "tactical_tip": "Consejo táctico/físico accionable para el próximo partido",',
+        '  "recovery_tip": "Recomendación breve de recuperación según carga, superficie y RPE"',
+        '}',
+      ].join('\n');
 
   const userPayload = {
     session_to_analyze: {
-      ...buildCompactSessionContext(session),
+      ...buildCompactSessionContext(session, isTraining),
       sensor_metadata: rawJson
         ? {
             start_date: rawJson.start_date ?? null,
@@ -1274,8 +1330,12 @@ export async function generateSessionAiAnalysis(
             playing_time_seconds: rawJson.playing_time ?? null,
             match_type: rawJson.match_type ?? null,
             position: rawJson.position ?? null,
-            own_score: rawJson.own_score ?? null,
-            opponent_score: rawJson.opponent_score ?? null,
+            ...(isTraining
+              ? {}
+              : {
+                  own_score: rawJson.own_score ?? null,
+                  opponent_score: rawJson.opponent_score ?? null,
+                }),
             acceleration_count: rawJson.acceleration_count ?? null,
             deceleration_count: rawJson.deceleration_count ?? null,
             footbar_load: rawJson.footbar_load ?? null,
@@ -1283,9 +1343,9 @@ export async function generateSessionAiAnalysis(
         : null,
       blocks_5min: formattedBlocks,
     },
-    recent_same_type_sessions: recentSameTypeSessions
+    recent_same_type_sessions: filteredRecentSameType
       .slice(0, 5)
-      .map(buildCompactSessionContext),
+      .map((item) => buildCompactSessionContext(item, isTraining)),
   };
 
   const blocksTextSection =
@@ -1308,7 +1368,9 @@ export async function generateSessionAiAnalysis(
             role: 'user',
             parts: [
               {
-                text: `Analiza esta sesión de NicoStats comparándola con las sesiones recientes del mismo tipo:${blocksTextSection}\n\nDatos completos de la sesión:\n${JSON.stringify(userPayload)}`,
+                text: isTraining
+                  ? `Analiza este ENTRENAMIENTO de NicoStats comparándolo únicamente con los entrenamientos anteriores (sin mencionar rival, goles, asistencias ni 1.ª/2.ª parte):${blocksTextSection}\n\nDatos completos del entrenamiento:\n${JSON.stringify(userPayload)}`
+                  : `Analiza este PARTIDO de NicoStats comparándolo únicamente con los partidos anteriores:${blocksTextSection}\n\nDatos completos del partido:\n${JSON.stringify(userPayload)}`,
               },
             ],
           },
@@ -1356,7 +1418,7 @@ export async function generateSessionAiAnalysis(
       return null;
     }
 
-    const rawActiveBlockIndices = Array.isArray(parsed.active_block_indices)
+    const rawActiveBlockIndices = !isTraining && Array.isArray(parsed.active_block_indices)
       ? Array.from(
           new Set(
             parsed.active_block_indices
@@ -1366,28 +1428,31 @@ export async function generateSessionAiAnalysis(
         ).sort((a, b) => a - b)
       : [];
 
-    const detected_phases = sanitizeDetectedPhases(
-      parsed.detected_phases,
-      session,
-      normalized,
-    );
+    const detected_phases = isTraining
+      ? []
+      : sanitizeDetectedPhases(parsed.detected_phases, session, normalized);
 
     const playingPhases = detected_phases.filter((p) => p.is_playing_time);
     const phasePlayingIndices = Array.from(
       new Set(playingPhases.flatMap((p) => p.block_indices)),
     ).sort((a, b) => a - b);
 
-    const active_block_indices =
-      phasePlayingIndices.length > 0
+    const active_block_indices = isTraining
+      ? []
+      : phasePlayingIndices.length > 0
         ? phasePlayingIndices
         : rawActiveBlockIndices;
 
-    const real_metrics = computeDeterministicRealMetrics(
-      session,
-      active_block_indices,
-      normalized,
-    );
-    const halves_comparison = computeHalvesComparison(detected_phases);
+    const real_metrics = isTraining
+      ? undefined
+      : computeDeterministicRealMetrics(
+          session,
+          active_block_indices,
+          normalized,
+        );
+    const halves_comparison = isTraining
+      ? undefined
+      : computeHalvesComparison(detected_phases);
 
     const analysis: SessionAiAnalysis = {
       headline:

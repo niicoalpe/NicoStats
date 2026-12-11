@@ -13,6 +13,7 @@ import {
 } from '../_shared/footbar.ts';
 import {
   generateSessionAiAnalysis,
+  resolveNormalizedSessionType,
   type SessionForAi,
 } from '../_shared/gemini.ts';
 import { createSupabaseAdmin } from '../_shared/supabaseAdmin.ts';
@@ -478,14 +479,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
         for (const pending of pendingSessions as SessionForAi[]) {
           if (!pending?.id) continue;
 
-          const sessionType = pending.type || 'Partido';
-          const { data: recentSameType } = await supabase
+          const sessionType = resolveNormalizedSessionType(pending);
+          let recentQuery = supabase
             .from('sessions')
             .select(
               'id, date, title, type, duration_minutes, distance_km, high_intensity_km, sprints, max_speed_kmh, max_shot_speed_kmh, time_with_ball_seconds, passes, shots, workload_score, opponent, position, is_starter, surface, goals, assists, rpe, notes',
             )
             .eq('type', sessionType)
-            .neq('id', pending.id)
+            .neq('id', pending.id);
+          if (pending.date) {
+            recentQuery = recentQuery.lte('date', pending.date);
+          }
+          const { data: recentSameType } = await recentQuery
             .order('date', { ascending: false })
             .limit(5);
 

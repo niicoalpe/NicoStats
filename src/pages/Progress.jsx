@@ -9,7 +9,6 @@ import {
 import { EvolutionChart } from '../components/EvolutionChart';
 import { PlayerCardFifa } from '../components/PlayerCardFifa';
 import { GoalsManager } from '../components/GoalsManager';
-import { MetricsModeToggle } from '../components/MetricsModeToggle';
 import { useGoals } from '../hooks/useGoals';
 import {
   calculateMonthlyAverages,
@@ -20,16 +19,43 @@ import {
   isMatchSession,
 } from '../utils/metrics';
 
+const PROGRESS_SESSION_TYPE_STORAGE_KEY = 'nicostats_progress_session_type_v1';
+
+function loadSavedProgressSessionType() {
+  try {
+    const saved = localStorage.getItem(PROGRESS_SESSION_TYPE_STORAGE_KEY);
+    if (saved === 'Partido' || saved === 'Entrenamiento') {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'Partido';
+}
+
 export function Progress({
   sessions = [],
   dataMode = 'supabase',
-  metricsMode = 'real',
-  onChangeMetricsMode,
   onAnalyzeSession,
 }) {
+  const [selectedSessionType, setSelectedSessionType] = useState(
+    loadSavedProgressSessionType
+  );
   const [batchReanalyzing, setBatchReanalyzing] = useState(false);
   const [batchProgress, setBatchProgress] = useState({ current: 0, total: 0 });
   const [batchNotice, setBatchNotice] = useState(null);
+
+  const handleSelectSessionType = useCallback((nextType) => {
+    setSelectedSessionType(nextType);
+    try {
+      localStorage.setItem(PROGRESS_SESSION_TYPE_STORAGE_KEY, nextType);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const isMatchesTab = selectedSessionType === 'Partido';
+  const effectiveMetricsMode = isMatchesTab ? 'real' : 'total';
 
   const {
     allGoals,
@@ -40,9 +66,17 @@ export function Progress({
     toggleGoalActive,
   } = useGoals(dataMode);
 
+  const scopedSessions = useMemo(
+    () =>
+      sessions.filter((s) =>
+        isMatchesTab ? isMatchSession(s) : !isMatchSession(s)
+      ),
+    [sessions, isMatchesTab]
+  );
+
   const effectiveSessions = useMemo(
-    () => getEffectiveSessions(sessions, metricsMode),
-    [sessions, metricsMode]
+    () => getEffectiveSessions(scopedSessions, effectiveMetricsMode),
+    [scopedSessions, effectiveMetricsMode]
   );
 
   const monthly = useMemo(
@@ -55,8 +89,9 @@ export function Progress({
   );
 
   const halvesSummary = useMemo(() => {
+    if (!isMatchesTab) return null;
     const resolvedMatches = [];
-    for (const s of sessions) {
+    for (const s of scopedSessions) {
       const hc = getSessionHalvesComparison(s);
       if (hc?.first_half && hc?.second_half) {
         resolvedMatches.push(hc);
@@ -135,10 +170,11 @@ export function Progress({
       },
       intensityPct: avgPaceChangePct,
     };
-  }, [sessions]);
+  }, [isMatchesTab, scopedSessions]);
 
   const pendingMatchesForHalves = useMemo(() => {
-    return [...sessions]
+    if (!isMatchesTab) return [];
+    return [...scopedSessions]
       .filter((s) => {
         if (!s?.id || !isMatchSession(s)) return false;
         if (getSessionHalvesComparison(s)) return false;
@@ -154,7 +190,7 @@ export function Progress({
           String(a.date || a.created_at || '')
         )
       );
-  }, [sessions]);
+  }, [isMatchesTab, scopedSessions]);
 
   const handleBatchReanalyzeMatches = useCallback(async () => {
     if (
@@ -253,20 +289,54 @@ export function Progress({
             Progreso
           </h2>
           <p className="text-xs text-slate-400 sm:text-sm">
-            Evolución temporal por sesión, tu carta de jugador de los últimos 30 días y gestión de objetivos.
+            {isMatchesTab
+              ? 'Evolución de partidos (métricas reales sin calentamiento), tu carta de jugador y objetivos.'
+              : 'Evolución de entrenamientos (sesión completa), récords de carga y medias mensuales.'}
           </p>
         </div>
 
-        <MetricsModeToggle
-          metricsMode={metricsMode}
-          onChangeMetricsMode={onChangeMetricsMode}
-        />
+        <div
+          className="grid w-full grid-cols-2 items-center gap-1 rounded-xl border border-slate-800 bg-[#131A2A] p-1 text-xs sm:inline-flex sm:w-auto"
+          role="tablist"
+          aria-label="Tipo de sesiones en Progreso"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isMatchesTab}
+            onClick={() => handleSelectSessionType('Partido')}
+            className={`flex min-h-[40px] items-center justify-center whitespace-nowrap rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer sm:min-h-0 ${
+              isMatchesTab
+                ? 'bg-[#F59E0B]/20 text-[#F59E0B] border border-[#F59E0B]/35'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+            }`}
+          >
+            Partidos
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!isMatchesTab}
+            onClick={() => handleSelectSessionType('Entrenamiento')}
+            className={`flex min-h-[40px] items-center justify-center whitespace-nowrap rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer sm:min-h-0 ${
+              !isMatchesTab
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+            }`}
+          >
+            Entrenamientos
+          </button>
+        </div>
       </div>
 
       {/* 1. Gráfica de evolución temporal con media móvil de 4 sesiones */}
-      <EvolutionChart sessions={effectiveSessions} metricsMode={metricsMode} />
+      <EvolutionChart
+        sessions={effectiveSessions}
+        metricsMode={effectiveMetricsMode}
+      />
 
-      {/* Rendimiento acumulado 1.ª vs 2.ª Parte */}
+      {/* Rendimiento acumulado 1.ª vs 2.ª Parte (solo Partidos) */}
+      {isMatchesTab && (
       <section className="rounded-2xl border border-slate-800/80 bg-[#131A2A] p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
           <div>
@@ -468,9 +538,13 @@ export function Progress({
           </p>
         )}
       </section>
+      )}
 
       {/* 2. Carta de Jugador estilo FIFA (últimos 30 días) + descarga PNG */}
-      <PlayerCardFifa sessions={sessions} metricsMode={metricsMode} />
+      <PlayerCardFifa
+        sessions={scopedSessions}
+        metricsMode={effectiveMetricsMode}
+      />
 
       {/* 3. Gestor de Objetivos (tabla goals) */}
       <GoalsManager
@@ -492,9 +566,13 @@ export function Progress({
               Salón de Récords Personales
             </h3>
           </div>
-          {metricsMode === 'real' && (
+          {isMatchesTab ? (
             <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-              Juego real · Sin calentamiento
+              Solo partidos · Sin calentamiento
+            </span>
+          ) : (
+            <span className="rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+              Solo entrenamientos · Sesión completa
             </span>
           )}
         </div>
@@ -518,12 +596,25 @@ export function Progress({
           <h3 className="text-base font-semibold text-white">
             Desglose por Mes
           </h3>
-          {metricsMode === 'real' && (
+          {isMatchesTab ? (
             <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-              Juego real · Sin calentamiento
+              Solo partidos · Sin calentamiento
+            </span>
+          ) : (
+            <span className="rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+              Solo entrenamientos · Sesión completa
             </span>
           )}
         </div>
+
+        {monthly.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-800 bg-[#0B0F19]/60 p-6 text-center text-xs text-slate-400">
+            {isMatchesTab
+              ? 'Aún no hay partidos registrados para mostrar medias mensuales.'
+              : 'Aún no hay entrenamientos registrados para mostrar medias mensuales.'}
+          </div>
+        ) : (
+        <>
 
         {/* Móvil (< sm): tarjetas compactas por mes */}
         <div className="space-y-2.5 sm:hidden">
@@ -589,6 +680,8 @@ export function Progress({
             </tbody>
           </table>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

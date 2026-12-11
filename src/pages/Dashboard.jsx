@@ -293,6 +293,8 @@ export function Dashboard({
       unit: records.maxDistanceKm.value > 0 ? 'km' : '',
       date: records.maxDistanceKm.date,
       opponent: records.maxDistanceKm.opponent,
+      label: records.maxDistanceKm.label,
+      isMatch: records.maxDistanceKm.isMatch,
       icon: Route,
       iconClasses: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/25',
       valueClass: 'text-white',
@@ -304,6 +306,8 @@ export function Dashboard({
       unit: records.maxSpeedKmh.value > 0 ? 'km/h' : '',
       date: records.maxSpeedKmh.date,
       opponent: records.maxSpeedKmh.opponent,
+      label: records.maxSpeedKmh.label,
+      isMatch: records.maxSpeedKmh.isMatch,
       icon: Zap,
       iconClasses: 'text-amber-400 bg-amber-500/15 border-amber-500/25',
       valueClass: 'text-amber-400',
@@ -318,6 +322,8 @@ export function Dashboard({
       unit: records.maxShotSpeedKmh.value > 0 ? 'km/h' : '',
       date: records.maxShotSpeedKmh.date,
       opponent: records.maxShotSpeedKmh.opponent,
+      label: records.maxShotSpeedKmh.label,
+      isMatch: records.maxShotSpeedKmh.isMatch,
       icon: Crosshair,
       iconClasses: 'text-rose-400 bg-rose-500/15 border-rose-500/25',
       valueClass: 'text-rose-400',
@@ -329,6 +335,8 @@ export function Dashboard({
       unit: records.maxSprints.value > 0 ? 'sprints' : '',
       date: records.maxSprints.date,
       opponent: records.maxSprints.opponent,
+      label: records.maxSprints.label,
+      isMatch: records.maxSprints.isMatch,
       icon: Flame,
       iconClasses: 'text-sky-400 bg-sky-500/15 border-sky-500/25',
       valueClass: 'text-sky-400',
@@ -412,11 +420,12 @@ export function Dashboard({
       {/* 1b. Tarjeta destacada: Último Análisis IA del Entrenador */}
       {latestSession && (() => {
         const ai = latestSession.ai_analysis || null;
-        const opponentLabel = resolveSessionOpponent(latestSession);
-        const missingRpe = latestSession.rpe == null || Number(latestSession.rpe) < 1;
         const isMatch = isMatchSession(latestSession);
-        const activeAiView =
-          aiViewPreference ?? (isMatch && latestHalves ? 'halves' : 'full');
+        const opponentLabel = isMatch ? resolveSessionOpponent(latestSession) : null;
+        const missingRpe = latestSession.rpe == null || Number(latestSession.rpe) < 1;
+        const activeAiView = isMatch
+          ? (aiViewPreference ?? (latestHalves ? 'halves' : 'full'))
+          : 'full';
 
         const formatSignedDiff = (val, decimals = 0, suffix = '') => {
           const n = Number(val);
@@ -437,9 +446,11 @@ export function Dashboard({
             : 'bg-rose-500/15 text-rose-300 border-rose-500/30';
         };
 
-        const fullStatsTarget = effectiveLatestSession || latestSession;
+        const fullStatsTarget = isMatch
+          ? (effectiveLatestSession || latestSession)
+          : latestSession;
         const fullPaceMMin =
-          metricsMode === 'real' && ai?.real_metrics?.intensity_m_min != null
+          isMatch && metricsMode === 'real' && ai?.real_metrics?.intensity_m_min != null
             ? Number(ai.real_metrics.intensity_m_min)
             : getSessionIntensityMPerMin(fullStatsTarget);
         const fullWorkload = getSessionWorkload(latestSession);
@@ -448,7 +459,7 @@ export function Dashboard({
 
         const fullMatchStats = [
           {
-            label: 'Tiempo jugado',
+            label: isMatch ? 'Tiempo jugado' : 'Duración',
             value: `${Math.round(Number(fullStatsTarget.duration_minutes ?? 0))} min`,
             accent: 'text-emerald-300',
           },
@@ -482,11 +493,15 @@ export function Dashboard({
             value: String(Math.round(Number(latestSession.shots ?? 0))),
             accent: 'text-amber-300',
           },
-          {
-            label: 'Goles / Asist.',
-            value: `${fullGoals}G · ${fullAssists}A`,
-            accent: 'text-emerald-300',
-          },
+          ...(isMatch
+            ? [
+                {
+                  label: 'Goles / Asist.',
+                  value: `${fullGoals}G · ${fullAssists}A`,
+                  accent: 'text-emerald-300',
+                },
+              ]
+            : []),
           {
             label: 'Carga',
             value: `${fullWorkload} pts`,
@@ -521,7 +536,7 @@ export function Dashboard({
                   <span className="font-medium text-slate-200">
                     {latestSession.title}
                   </span>
-                  {opponentLabel && opponentLabel !== latestSession.title && (
+                  {isMatch && opponentLabel && opponentLabel !== latestSession.title && (
                     <span className="inline-flex items-center gap-1 text-amber-300">
                       <Swords className="h-3 w-3" />
                       vs {opponentLabel}
@@ -535,7 +550,7 @@ export function Dashboard({
               </div>
 
               <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-                {ai && (
+                {ai && isMatch && (
                   <div
                     role="tablist"
                     aria-label="Modo de vista del análisis IA"
@@ -839,8 +854,14 @@ export function Dashboard({
                     </div>
                   )
                 ) : (
-                  /* VISTA 2: Partido completo (oculta el desglose por partes y muestra totales) */
-                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-9">
+                  /* VISTA 2: Sesión completa / Partido completo (oculta el desglose por partes y muestra totales) */
+                  <div
+                    className={`grid gap-2 ${
+                      isMatch
+                        ? 'grid-cols-3 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-9'
+                        : 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-8'
+                    }`}
+                  >
                     {fullMatchStats.map((stat) => (
                       <div
                         key={stat.label}
@@ -945,9 +966,10 @@ export function Dashboard({
             ) : (
               <div className="mt-4 rounded-xl border border-dashed border-slate-700/80 bg-[#0B0F19]/60 px-4 py-3.5 text-xs text-slate-400">
                 Esta sesión todavía no tiene análisis IA guardado. Pulsa{' '}
-                <strong className="text-slate-200">Analizar con IA</strong> para
-                separar el juego real del calentamiento/descanso y recibir el informe
-                táctico de Gemini.
+                <strong className="text-slate-200">Analizar con IA</strong>{' '}
+                {isMatch
+                  ? 'para separar el juego real del calentamiento/descanso y recibir el informe táctico de Gemini.'
+                  : 'para analizar la carga física, intensidad, sprints y recuperación del entrenamiento con Gemini.'}
               </div>
             )}
 
@@ -1168,12 +1190,14 @@ export function Dashboard({
 
                 <div className="mt-3 space-y-1 border-t border-slate-800/80 pt-2.5 text-[11px] sm:mt-4 sm:pt-3 sm:text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="shrink-0 text-slate-500">Rival</span>
+                    <span className="shrink-0 text-slate-500">
+                      {rec.isMatch ? 'Rival' : 'Sesión'}
+                    </span>
                     <span
                       className="truncate font-medium text-slate-200"
-                      title={rec.opponent}
+                      title={rec.isMatch ? rec.opponent : rec.label}
                     >
-                      {rec.date ? rec.opponent : '—'}
+                      {rec.date ? (rec.isMatch ? rec.opponent : rec.label) : '—'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">

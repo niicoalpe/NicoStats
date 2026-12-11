@@ -1,6 +1,7 @@
 import { handleCorsPreflight, jsonResponse } from '../_shared/cors.ts';
 import {
   generateSessionAiAnalysis,
+  resolveNormalizedSessionType,
   type SessionForAi,
 } from '../_shared/gemini.ts';
 import { createSupabaseAdmin } from '../_shared/supabaseAdmin.ts';
@@ -69,15 +70,19 @@ Deno.serve(async (req: Request): Promise<Response> => {
       );
     }
 
-    // 2. Leer las últimas 5 sesiones del mismo tipo como contexto
-    const sessionType = session.type || 'Partido';
-    const { data: recentSameType, error: recentError } = await supabase
+    // 2. Leer las últimas 5 sesiones anteriores del mismo tipo como contexto
+    const sessionType = resolveNormalizedSessionType(session);
+    let recentQuery = supabase
       .from('sessions')
       .select(
         'id, date, title, type, duration_minutes, distance_km, high_intensity_km, sprints, max_speed_kmh, max_shot_speed_kmh, time_with_ball_seconds, passes, shots, workload_score, opponent, position, is_starter, surface, goals, assists, rpe, notes',
       )
       .eq('type', sessionType)
-      .neq('id', sessionId)
+      .neq('id', sessionId);
+    if (session.date) {
+      recentQuery = recentQuery.lte('date', session.date);
+    }
+    const { data: recentSameType, error: recentError } = await recentQuery
       .order('date', { ascending: false })
       .limit(5);
 

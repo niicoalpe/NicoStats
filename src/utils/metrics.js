@@ -39,6 +39,7 @@ function normalizeDate(input) {
  */
 export function getEffectiveSession(session, mode = 'real') {
   if (!session || typeof session !== 'object') return session;
+  if (!isMatchSession(session)) return session;
   const realMetrics = session.ai_analysis?.real_metrics;
   if (mode !== 'real' || !realMetrics || typeof realMetrics !== 'object') {
     return session;
@@ -486,6 +487,10 @@ function stripAccents(text) {
 export function isMatchSession(session = {}) {
   const type = stripAccents(session?.type);
   return type.includes('partido') || type.includes('match');
+}
+
+export function isTrainingSession(session = {}) {
+  return !isMatchSession(session);
 }
 
 function getSavedCardPosition(fallback = 'MC') {
@@ -1370,7 +1375,8 @@ export function calculateHistoricalRecords(sessions = []) {
         date: session.date || session.played_at || null,
         sessionId: session.id ?? null,
         label: session.title || session.type || 'Sesión',
-        opponent: resolveSessionOpponent(session),
+        opponent: isMatchSession(session) ? resolveSessionOpponent(session) : null,
+        isMatch: isMatchSession(session),
       };
     }
   };
@@ -1567,6 +1573,7 @@ function isSecondHalfLabel(label) {
  * o, si falta, la deriva automáticamente desde `session.ai_analysis.detected_phases` cuando tienen `stats`.
  */
 export function getSessionHalvesComparison(session) {
+  if (!isMatchSession(session)) return null;
   const ai = session?.ai_analysis;
   if (!ai || typeof ai !== 'object') return null;
 
